@@ -2436,22 +2436,19 @@ button.toast-main {
     min-height: 0;
 }
 
-.openreel-embedded,
-.polotno-embedded {
+.openreel-embedded {
     position: relative;
     width: 100%;
     height: 100%;
 }
 
-.openreel-embedded iframe,
-.polotno-embedded iframe {
+.openreel-embedded iframe {
     width: 100%;
     height: 100%;
     border: 0;
 }
 
-.openreel-embedded-status,
-.polotno-embedded-status {
+.openreel-embedded-status {
     position: absolute;
     right: 12px;
     bottom: 12px;
@@ -2953,7 +2950,8 @@ button.toast-main {
 }
 
 .konva-properties [data-text-properties]:not([hidden]),
-.konva-properties [data-image-properties]:not([hidden]) {
+.konva-properties [data-image-properties]:not([hidden]),
+.konva-properties [data-arrow-properties]:not([hidden]) {
     display: grid;
     gap: 8px;
     margin-bottom: 20px;
