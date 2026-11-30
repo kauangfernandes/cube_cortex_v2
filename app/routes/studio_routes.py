@@ -16,6 +16,7 @@ from app.engines.video_engine import VideoEngine
 from app.providers import MediaContext, ProviderRegistry
 from app.providers.base_provider import is_placeholder_avatar
 from app.services.ai_manager import AIManager
+from app.services.live_alerts import LiveAlerts
 from app.routes.clips_routes import _clip_rows, _serialize_clip
 from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, THUMBS_DIR
 
@@ -24,6 +25,7 @@ _provider_registry = ProviderRegistry()
 _live_engine = LiveEngine()
 _video_engine = VideoEngine()
 _ai_manager = AIManager()
+_live_alerts = LiveAlerts()
 
 
 @studio_bp.get("/api/studio/live-watch/status")
@@ -136,6 +138,17 @@ def list_channels() -> tuple[Response, int]:
         with DatabaseManager() as connection:
             channels = _list_channels(connection)
         return jsonify({"status": "ok", "data": {"channels": channels}}), 200
+    except sqlite3.Error as exc:
+        return _error(f"Não foi possível consultar os canais: {exc}", 500, "database_error")
+
+
+@studio_bp.get("/api/studio/channels/live-alerts")
+def channel_live_alerts() -> tuple[Response, int]:
+    """Retorna o último estado conhecido e agenda consultas em segundo plano."""
+    try:
+        with DatabaseManager() as connection:
+            channels = _list_channels(connection)
+        return jsonify({"status": "ok", "data": {"channels": _live_alerts.get(channels)}}), 200
     except sqlite3.Error as exc:
         return _error(f"Não foi possível consultar os canais: {exc}", 500, "database_error")
 

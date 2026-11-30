@@ -35,6 +35,9 @@ const pendingChannelDeletions = new Set();
 const pendingAutoEdits = new Set();
 const knownClipIds = new Set();
 const clipCarousels = new Map();
+const closedChannelAccordions = new Set();
+const knownLiveStates = new Map();
+let liveAlertsInFlight = false;
 let clipCarouselObserver = null;
 const clipLibraryRevisions = { captured: 0, edited: 0 };
 let recentChannelsRevision = 0;
@@ -107,9 +110,52 @@ function notifyNewClips(clips) {
             title: "Novo corte capturado!",
             message: `${clip.title} (${clip.duration_seconds}s)`,
             type: "success",
+            thumbnailUrl: clip.thumbnail_url || clip.media?.cover_image || clip.channel_avatar || clip.channel?.avatar_url,
+            onClick: () => openClipDetails(clip),
         });
     }
     return count;
+}
+
+async function pollLiveAlerts() {
+    if (liveAlertsInFlight) return;
+    liveAlertsInFlight = true;
+    try {
+        const data = await requestJson("/api/studio/channels/live-alerts");
+        const channelIds = new Set(data.channels.map((channel) => String(channel.id)));
+        for (const id of knownLiveStates.keys()) {
+            if (!channelIds.has(id)) knownLiveStates.delete(id);
+        }
+        for (const channel of data.channels) {
+            if (channel.is_live !== true && channel.is_live !== false) continue;
+            const id = String(channel.id);
+            const previous = knownLiveStates.get(id);
+            knownLiveStates.set(id, channel.is_live);
+            if (!channel.is_live || previous === true) continue;
+            const name = channel.channel_name || channel.channel_handle || "Canal";
+            ToastNotifier.show({
+                title: "🔴 Canal ao vivo agora!",
+                message: `${name} iniciou transmissão na ${platformLabel(channel.platform)}`,
+                type: "success",
+                duration: 10000,
+                thumbnailUrl: channel.avatar_url,
+                onClick: () => {
+                    if (streamMutation) {
+                        showToast("Aguarde a busca atual antes de abrir outra live.", "error");
+                        return;
+                    }
+                    setView("studio");
+                    const query = channel.channel_url || channel.channel_handle;
+                    document.querySelector("#search-query").value = query;
+                    void searchContent(query);
+                },
+            });
+        }
+    } catch (error) {
+        console.error("Não foi possível consultar alertas de lives:", error);
+    } finally {
+        liveAlertsInFlight = false;
+    }
 }
 
 function renderLiveFeed(container, entries, emptyMessage, createLine) {
@@ -1093,10 +1139,20 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
         const name = clip.channel_name || clip.channel_handle || "Canal";
         let section = [...container.children].find((item) => item.dataset.channelKey === key);
         if (!section) {
-            section = document.createElement("section");
-            section.className = "clip-channel-group";
+            section = document.createElement("details");
+            section.className = "clip-channel-group channel-clips-accordion";
             section.dataset.channelKey = key;
-            const heading = document.createElement("div");
+            section.open = !closedChannelAccordions.has(key);
+            section.addEventListener("toggle", () => {
+                if (section.open) closedChannelAccordions.delete(key);
+                else closedChannelAccordions.add(key);
+                document.querySelectorAll(".channel-clips-accordion").forEach((other) => {
+                    if (other !== section && other.dataset.channelKey === key && other.open !== section.open) {
+                        other.open = section.open;
+                    }
+                });
+            });
+            const heading = document.createElement("summary");
             heading.className = "clip-channel-heading";
             const wrapper = document.querySelector("#channel-clip-carousel-template").content.firstElementChild.cloneNode(true);
             const grid = wrapper.querySelector(".clip-grid");
@@ -1112,7 +1168,10 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
         if (heading.dataset.renderKey !== headingKey) {
             const title = document.createElement("h2");
             title.textContent = name;
-            heading.replaceChildren(createChannelAvatar(name, clip.channel_platform, clip.channel_avatar), title);
+            const chevron = document.createElement("span");
+            chevron.className = "accordion-chevron";
+            chevron.setAttribute("aria-hidden", "true");
+            heading.replaceChildren(createChannelAvatar(name, clip.channel_platform, clip.channel_avatar), title, chevron);
             heading.dataset.renderKey = headingKey;
         }
         const grid = section.querySelector(".clip-grid");
@@ -1825,6 +1884,8 @@ initializeStudioForms();
 initializePlayer();
 initializeServiceState();
 updateLiveWatchPolling();
+void pollLiveAlerts();
+window.setInterval(() => void pollLiveAlerts(), 5_000);
 initializeHashtagAnalyzer();
 initializeTelemetry();
 initializeToasts();

@@ -1,6 +1,7 @@
 """Testes dos canais pesquisados e dos avatares dos provedores."""
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from app.database import DatabaseManager, init_db
 from app.providers import InstagramProvider, KickProvider, TikTokProvider, TwitchProvider, YouTubeProvider
 from app.providers.base_provider import MediaContext, channel_avatar_url, enrich_channel_avatar
 from app.routes import clips_routes, studio_routes
+from app.services.live_alerts import LiveAlerts
 
 
 class ProviderAvatarTests(unittest.TestCase):
@@ -290,6 +292,70 @@ class StudioChannelRouteTests(unittest.TestCase):
                          "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png")
         self.assertEqual(third.json["data"]["context"]["avatar_url"],
                          "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png")
+
+    def test_live_alerts_are_nonblocking_cached_and_do_not_change_channel_state(self) -> None:
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_handle, channel_url, channel_name, is_live) "
+                "VALUES ('twitch', 'canal', 'https://twitch.tv/canal', 'Canal', 0)"
+            ).lastrowid
+        alerts = LiveAlerts()
+        started = threading.Event()
+        release = threading.Event()
+
+        def check(_channel):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("Teste não liberou a consulta.")
+            return True
+
+        self.addCleanup(release.set)
+        with patch.object(studio_routes, "_live_alerts", alerts), \
+                patch.object(alerts, "_check_channel", side_effect=check) as lookup:
+            first = self.client.get("/api/studio/channels/live-alerts").json["data"]["channels"][0]
+            self.assertTrue(started.wait(5))
+            self.assertIsNone(first["is_live"])
+            self.assertTrue(first["checking"])
+            release.set()
+            alerts._queue.join()
+            second = self.client.get("/api/studio/channels/live-alerts").json["data"]["channels"][0]
+            self.assertTrue(second["is_live"])
+            self.assertFalse(second["checking"])
+            self.assertEqual(lookup.call_count, 1)
+            key = next(iter(alerts._cache))
+            alerts._cache[key] = (alerts._cache[key][0] - 46, True)
+            alerts._check_channel.side_effect = None
+            alerts._check_channel.return_value = False
+            self.client.get("/api/studio/channels/live-alerts")
+            alerts._queue.join()
+            third = self.client.get("/api/studio/channels/live-alerts").json["data"]["channels"][0]
+            self.assertFalse(third["is_live"])
+            self.assertEqual(lookup.call_count, 2)
+        with self.factory() as connection:
+            self.assertEqual(connection.execute("SELECT is_live FROM channels WHERE id = ?", (channel_id,)).fetchone()[0], 0)
+
+    def test_live_alert_lookup_handles_offline_unknown_and_kick(self) -> None:
+        from yt_dlp.utils import DownloadError
+
+        twitch = {"id": 1, "platform": "twitch", "channel_handle": "canal",
+                  "channel_url": "https://twitch.tv/canal"}
+        with patch("yt_dlp.YoutubeDL") as ydl:
+            extractor = ydl.return_value.__enter__.return_value
+            extractor.extract_info.return_value = {"live_status": "is_live"}
+            self.assertTrue(LiveAlerts._check_channel(twitch))
+            extractor.extract_info.return_value = {}
+            self.assertIsNone(LiveAlerts._check_channel(twitch))
+            extractor.extract_info.side_effect = DownloadError("channel is offline")
+            self.assertFalse(LiveAlerts._check_channel(twitch))
+            extractor.extract_info.side_effect = DownloadError("network error")
+            with self.assertRaises(DownloadError):
+                LiveAlerts._check_channel(twitch)
+        kick = {**twitch, "platform": "kick", "channel_url": "https://kick.com/canal"}
+        with patch("app.services.live_alerts.KickProvider._request_channel",
+                   return_value={"livestream": {"id": 1}}):
+            self.assertTrue(LiveAlerts._check_channel(kick))
+        with self.assertRaises(ValueError):
+            LiveAlerts._check_channel({**twitch, "channel_url": "https://example.test/canal"})
 
     def test_delete_preserves_clip_and_reports_missing_channel(self) -> None:
         with self.factory() as connection:

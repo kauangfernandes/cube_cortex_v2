@@ -277,16 +277,18 @@ class AutoEditorService:
 
         try:
             model = AIManager().get_whisper_model("lite")
-            segments, _ = model.transcribe(str(source), word_timestamps=True)
             words = []
-            for segment in segments:
-                for word in segment.words or []:
-                    left = max(start, float(word.start))
-                    right = min(end, float(word.end))
-                    text = str(word.word).strip().replace("\\", "").replace("{", "(").replace("}", ")")
-                    if text and math.isfinite(left) and math.isfinite(right) and right > left:
-                        words.append((left - start, right - start, text))
-        except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError, AIDisabledError) as exc:
+            with AIManager._whisper_audio(source) as audio:
+                segments, _ = model.transcribe(audio, word_timestamps=True)
+                for segment in segments:
+                    for word in segment.words or []:
+                        left = max(start, float(word.start))
+                        right = min(end, float(word.end))
+                        text = str(word.word).strip().replace("\\", "").replace("{", "(").replace("}", ")")
+                        if text and math.isfinite(left) and math.isfinite(right) and right > left:
+                            words.append((left - start, right - start, text))
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError,
+                subprocess.SubprocessError, AIDisabledError) as exc:
             logger.warning("Legendas automáticas indisponíveis: %s", exc)
             warnings.append("Transcrição indisponível; vídeo gerado sem legendas.")
             return False

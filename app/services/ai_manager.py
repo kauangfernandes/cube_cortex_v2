@@ -9,6 +9,9 @@ import statistics
 import subprocess
 import threading
 import warnings
+import tempfile
+import wave
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -139,22 +142,23 @@ class AIManager:
             try:
                 with self._lock:
                     model = self.get_whisper_model(selected_profile)
-                try:
-                    transcription, _ = model.transcribe(str(media_path))
-                    segments = list(transcription)
-                except RuntimeError as exc:
-                    with self._lock:
-                        if not self._is_cuda_error(exc) or not (
-                            self._cuda_disabled or (
-                                self._model_cache_key and self._model_cache_key[1] == "cuda"
-                            )
-                        ):
-                            raise
-                        logger.warning("Falha CUDA na transcrição (%s); usando CPU.", exc)
-                        self._cuda_disabled = True
-                        model = self.get_whisper_model(selected_profile)
-                    transcription, _ = model.transcribe(str(media_path))
-                    segments = list(transcription)
+                with self._whisper_audio(media_path) as audio:
+                    try:
+                        transcription, _ = model.transcribe(audio)
+                        segments = list(transcription)
+                    except RuntimeError as exc:
+                        with self._lock:
+                            if not self._is_cuda_error(exc) or not (
+                                self._cuda_disabled or (
+                                    self._model_cache_key and self._model_cache_key[1] == "cuda"
+                                )
+                            ):
+                                raise
+                            logger.warning("Falha CUDA na transcrição (%s); usando CPU.", exc)
+                            self._cuda_disabled = True
+                            model = self.get_whisper_model(selected_profile)
+                        transcription, _ = model.transcribe(audio)
+                        segments = list(transcription)
                 transcription_available = True
             except AIDisabledError:
                 raise
@@ -311,6 +315,23 @@ class AIManager:
     def _is_cuda_error(exc: RuntimeError) -> bool:
         message = str(exc).lower()
         return any(term in message for term in ("cuda", "cudnn", "cublas"))
+
+    @staticmethod
+    @contextmanager
+    def _whisper_audio(media_path: Path):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory(prefix="whisper_audio_") as directory:
+            wav_path = Path(directory) / "audio.wav"
+            subprocess.run(
+                ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(media_path),
+                 "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                 "-c:a", "pcm_s16le", str(wav_path)],
+                check=True, capture_output=True, timeout=120,
+            )
+            with wave.open(str(wav_path), "rb") as wav:
+                audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+            yield audio
 
     @staticmethod
     def _detect_audio_peaks(media_path: Path) -> tuple[list[tuple[float, float, float]], bool]:

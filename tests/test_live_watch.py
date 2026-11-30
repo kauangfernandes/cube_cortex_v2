@@ -9,12 +9,14 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import nullcontext
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 from flask import Flask
 
 from app.database import DatabaseManager, init_db
@@ -342,6 +344,44 @@ class LiveWatchTests(unittest.TestCase):
                 ai_manager.AIManager().analyze_highlights(self.root / "missing.ts", "lite")
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg indisponível")
+    def test_whisper_receives_pcm_samples_and_temporary_wav_is_removed(self) -> None:
+        import wave
+
+        source = self.root / "input.wav"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+             "sine=frequency=440:sample_rate=44100:duration=1", "-ac", "2", str(source)],
+            check=True, capture_output=True,
+        )
+        real_run = subprocess.run
+        created = []
+
+        def capture_run(command, **kwargs):
+            result = real_run(command, **kwargs)
+            if command[0] == "ffmpeg" and command[-1].endswith("audio.wav"):
+                created.append(Path(command[-1]))
+                with wave.open(command[-1], "rb") as wav:
+                    self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()), (16000, 1, 2))
+            return result
+
+        def transcribe(audio):
+            self.assertIsInstance(audio, np.ndarray)
+            self.assertEqual(audio.dtype, np.float32)
+            self.assertEqual(len(audio), 16000)
+            self.assertTrue(created[0].is_file())
+            return iter([SimpleNamespace(start=0.1, end=0.5, text="momento")]), None
+
+        with patch.object(ai_manager.AIManager, "is_enabled", return_value=True), \
+                patch.dict(sys.modules, {"cv2": None}), \
+                patch.object(ai_manager.AIManager, "get_whisper_model",
+                             return_value=SimpleNamespace(transcribe=transcribe)), \
+                patch.object(ai_manager.subprocess, "run", side_effect=capture_run):
+            transcript = []
+            ai_manager.AIManager().analyze_highlights(source, "lite", transcript=transcript)
+        self.assertEqual(transcript[0]["text"], "momento")
+        self.assertFalse(created[0].exists())
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg indisponível")
     def test_video_without_audio_still_returns_scene_changes(self) -> None:
         source = self.root / "silent.mp4"
         subprocess.run(
@@ -469,6 +509,7 @@ class LiveWatchTests(unittest.TestCase):
                 patch.dict(sys.modules, {"cv2": None}), \
                 patch.object(ai_manager.AIManager, "_detect_audio_peaks",
                              return_value=([], True)), \
+                patch.object(ai_manager.AIManager, "_whisper_audio", return_value=nullcontext("audio")), \
                 patch.object(ai_manager.AIManager, "get_whisper_model", return_value=model):
             highlights = ai_manager.AIManager().analyze_highlights(self.root / "sample", "lite")
         self.assertLess(float(highlights[0]["score"]), 0.72)
@@ -479,6 +520,7 @@ class LiveWatchTests(unittest.TestCase):
                 patch.dict(sys.modules, {"cv2": None}), \
                 patch.object(ai_manager.AIManager, "_detect_audio_peaks",
                              return_value=([(5.0, 7.0, 0.9)], True)), \
+                patch.object(ai_manager.AIManager, "_whisper_audio", return_value=nullcontext("audio")), \
                 patch.object(ai_manager.AIManager, "get_whisper_model", return_value=model):
             highlights = ai_manager.AIManager().analyze_highlights(self.root / "sample", "lite")
         self.assertTrue(any(float(item["score"]) >= 0.9 and float(item["end"]) >= 7
@@ -490,6 +532,7 @@ class LiveWatchTests(unittest.TestCase):
         with patch.object(ai_manager.AIManager, "is_enabled", return_value=True), \
                 patch.dict(sys.modules, {"cv2": None}), \
                 patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([], True)), \
+                patch.object(ai_manager.AIManager, "_whisper_audio", return_value=nullcontext("audio")), \
                 patch.object(ai_manager.AIManager, "get_whisper_model", return_value=model):
             transcript = []
             ai_manager.AIManager().analyze_highlights(self.root / "sample", "lite", transcript=transcript)
@@ -1019,6 +1062,7 @@ class LiveWatchTests(unittest.TestCase):
                 patch.object(ai_manager.AIManager, "is_enabled", return_value=True), \
                 patch.object(ai_manager.AIManager, "_get_active_profile", return_value="ultra_gpu"), \
                 patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([], True)), \
+                patch.object(ai_manager.AIManager, "_whisper_audio", return_value=nullcontext("audio")), \
                 patch.object(resource_monitor.ResourceMonitor, "_has_gpu", return_value=True), \
                 patch.dict(sys.modules, {"cv2": None, "faster_whisper": SimpleNamespace(WhisperModel=model)}):
             manager = ai_manager.AIManager()
