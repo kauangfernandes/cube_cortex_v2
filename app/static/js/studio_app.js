@@ -33,6 +33,14 @@ const state = {
 
 const pendingChannelDeletions = new Set();
 const pendingAutoEdits = new Set();
+const selectedClipIds = new Set();
+const pendingClipAnalyses = new Set();
+let batchAnalysis = { running: false, total: 0, completed: 0 };
+let batchPollTimer = null;
+let batchPollInFlight = false;
+let batchStartPending = false;
+let batchStatusRevision = 0;
+let openDetailClip = null;
 const knownClipIds = new Set();
 const clipCarousels = new Map();
 const closedChannelAccordions = new Set();
@@ -693,9 +701,23 @@ function createViralBadge(clip) {
     return badge;
 }
 
-function createClipCard(clip) {
+function createClipCard(clip, viewStatus) {
     const card = document.createElement("article");
     card.className = "clip-card";
+    if (viewStatus === "active" || viewStatus === "captured") {
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "clip-select";
+        checkbox.dataset.clipId = String(clip.id);
+        checkbox.checked = selectedClipIds.has(String(clip.id));
+        checkbox.setAttribute("aria-label", `Selecionar ${clip.title || "clipe"} para análise`);
+        checkbox.addEventListener("change", () => {
+            if (checkbox.checked) selectedClipIds.add(String(clip.id));
+            else selectedClipIds.delete(String(clip.id));
+            updateBatchControls();
+        });
+        card.append(checkbox);
+    }
     const media = document.createElement("div");
     media.className = "clip-card-media";
     if (clip.file_url) {
@@ -750,6 +772,7 @@ function createClipCard(clip) {
 function openClipDetails(clip) {
     const modal = document.querySelector("#clip-details-modal");
     modal.dataset.clipId = String(clip.id);
+    openDetailClip = clip;
     renderClipDetails(clip);
     if (!modal.open) modal.showModal();
     document.querySelector("#clip-details-close").focus();
@@ -863,6 +886,35 @@ function renderClipDetails(clip) {
     {
         const actions = document.createElement("div");
         actions.className = "clip-card-actions";
+        const analyze = document.createElement("button");
+        analyze.type = "button";
+        analyze.className = "analyze-clip-button";
+        analyze.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> <span>Analisar Clipe</span>';
+        const id = String(clip.id);
+        analyze.disabled = !clip.media?.original_video || pendingClipAnalyses.size > 0
+            || batchAnalysis.running || batchStartPending;
+        if (pendingClipAnalyses.has(id)) analyze.querySelector("span").textContent = "Analisando...";
+        analyze.addEventListener("click", async () => {
+            if (pendingClipAnalyses.has(id)) return;
+            pendingClipAnalyses.add(id);
+            updateBatchControls();
+            analyze.disabled = true;
+            analyze.querySelector("span").textContent = "Analisando...";
+            try {
+                const data = await requestJson(`/api/clips/${encodeURIComponent(id)}/analyze`, { method: "POST" });
+                Object.assign(clip, data.clip);
+                if (data.warnings?.length) showToast(data.warnings.join(" "), "info");
+                else showToast("Clipe analisado com sucesso.");
+                await refreshClipViews();
+            } catch (error) {
+                showToast(error.message || "Não foi possível analisar o clipe.", "error");
+            } finally {
+                pendingClipAnalyses.delete(id);
+                updateBatchControls();
+                const modal = document.querySelector("#clip-details-modal");
+                if (modal.open && modal.dataset.clipId === id) renderClipDetails(clip);
+            }
+        });
         const editVideo = document.createElement("button");
         editVideo.type = "button";
         editVideo.textContent = "Editar vídeo";
@@ -1004,7 +1056,7 @@ function renderClipDetails(clip) {
         blankCover.type = "button";
         blankCover.textContent = "Criar Capa em Branco";
         blankCover.addEventListener("click", () => void openImageEditor(true));
-        actions.append(editVideo, autoEdit, editImage, blankCover);
+        actions.append(analyze, editVideo, autoEdit, editImage, blankCover);
         const publishButton = document.createElement("button");
         publishButton.type = "button";
         publishButton.className = "publish-clip-button";
@@ -1070,7 +1122,7 @@ function initializeClipCarousels() {
     document.querySelectorAll("[data-clip-carousel]").forEach(registerClipCarousel);
 }
 
-function renderClipList(container, clips, emptyMessage, isError = false) {
+function renderClipList(container, clips, emptyMessage, isError = false, status = "") {
     const carousel = clipCarousels.get(container.id);
     carousel.clips = clips;
     const key = JSON.stringify([clips, emptyMessage, isError]);
@@ -1085,7 +1137,7 @@ function renderClipList(container, clips, emptyMessage, isError = false) {
             empty.textContent = emptyMessage;
             container.append(empty);
         } else {
-            for (const clip of clips) container.append(createClipCard(clip));
+            for (const clip of clips) container.append(createClipCard(clip, status));
         }
         container.scrollLeft = scrollLeft;
     }
@@ -1211,7 +1263,7 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
         }
         const grid = section.querySelector(".clip-grid");
         grid.setAttribute("aria-label", `Clipes de ${name}`);
-        renderClipList(grid, items, "");
+        renderClipList(grid, items, "", false, status);
     }
 }
 
@@ -1253,6 +1305,94 @@ async function refreshClipViews() {
         loadClipLibrary("captured"),
         loadClipLibrary("edited"),
     ]);
+}
+
+function updateBatchControls() {
+    const disabled = batchAnalysis.running || batchStartPending || pendingClipAnalyses.size > 0;
+    document.querySelectorAll(".clip-select").forEach((checkbox) => {
+        checkbox.checked = selectedClipIds.has(checkbox.dataset.clipId);
+    });
+    document.querySelectorAll("[data-analyze-selected]").forEach((button) => {
+        button.textContent = `Analisar Selecionados (${selectedClipIds.size})`;
+        button.disabled = disabled || selectedClipIds.size === 0;
+    });
+    document.querySelectorAll("[data-analyze-pending]").forEach((button) => {
+        button.disabled = disabled;
+        button.title = "Analisa todos os clipes pendentes da biblioteca, em todos os canais.";
+    });
+    document.querySelectorAll("[data-batch-progress]").forEach((element) => {
+        element.hidden = !batchAnalysis.running;
+        element.querySelector("[data-batch-label]").textContent =
+            `Analisando fila: ${batchAnalysis.completed} / ${batchAnalysis.total}...${batchAnalysis.current_title ? ` ${batchAnalysis.current_title}` : ""}`;
+        const progress = element.querySelector("progress");
+        progress.max = Math.max(1, batchAnalysis.total);
+        progress.value = batchAnalysis.completed;
+    });
+    const analyze = document.querySelector(".analyze-clip-button");
+    if (analyze && openDetailClip) {
+        analyze.disabled = disabled || !openDetailClip.media?.original_video;
+    }
+}
+
+async function pollBatchAnalysis() {
+    if (batchPollInFlight) return;
+    batchPollInFlight = true;
+    const revision = batchStatusRevision;
+    try {
+        const previous = batchAnalysis;
+        const data = await requestJson("/api/clips/analyze-batch/status");
+        if (revision !== batchStatusRevision) return;
+        batchAnalysis = data;
+        updateBatchControls();
+        if (data.completed !== previous.completed || (previous.running && !data.running)) {
+            await refreshClipViews();
+            const detail = openDetailClip;
+            if (detail && data.updated_ids?.includes(Number(detail.id))) {
+                const updated = (await fetchClips()).find((clip) => clip.id === detail.id);
+                if (openDetailClip === detail && updated && JSON.stringify(updated) !== JSON.stringify(detail)) {
+                    Object.assign(detail, updated);
+                    if (document.querySelector("#clip-details-modal").open) renderClipDetails(detail);
+                }
+            }
+        }
+        if (previous.running && !data.running) {
+            if (data.failed?.length) {
+                showToast(`Falha em ${data.failed.length} clipe(s): ${data.failed.map((item) => `#${item.id} ${item.message}`).join("; ")}`, "error");
+            } else {
+                showToast(`Análise concluída: ${data.completed} clipe(s).`);
+            }
+            if (data.warnings?.length) {
+                showToast(`${data.warnings.length} clipe(s) analisado(s) sem transcrição completa.`, "info");
+            }
+        }
+    } catch (error) {
+        console.error("Não foi possível consultar a fila de análise:", error);
+        if (batchAnalysis.running) showToast("Não foi possível atualizar o progresso da fila.", "error");
+    } finally {
+        batchPollInFlight = false;
+        batchPollTimer = window.setTimeout(() => void pollBatchAnalysis(), 2000);
+    }
+}
+
+async function startBatchAnalysis(payload) {
+    if (batchAnalysis.running || batchStartPending) return;
+    batchStartPending = true;
+    batchStatusRevision += 1;
+    updateBatchControls();
+    try {
+        batchAnalysis = await requestJson("/api/clips/analyze-batch", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+        if (payload.clip_ids) selectedClipIds.clear();
+        if (!batchAnalysis.total) showToast("Nenhum clipe pendente para analisar.", "info");
+        if (batchPollTimer !== null) window.clearTimeout(batchPollTimer);
+        void pollBatchAnalysis();
+    } catch (error) {
+        showToast(error.message || "Não foi possível iniciar a fila.", "error");
+    } finally {
+        batchStartPending = false;
+        updateBatchControls();
+    }
 }
 
 async function captureVideoFrame(videoUrl, currentVideo = null) {
@@ -1888,9 +2028,19 @@ async function initializeRecentChannels() {
 
 initializeClipCarousels();
 initializeFeedAccordions();
+document.querySelectorAll("[data-analyze-selected]").forEach((button) => {
+    button.addEventListener("click", () => void startBatchAnalysis({
+        clip_ids: [...selectedClipIds].map(Number),
+    }));
+});
+document.querySelectorAll("[data-analyze-pending]").forEach((button) => {
+    button.addEventListener("click", () => void startBatchAnalysis({ only_unscored: true }));
+});
+void pollBatchAnalysis();
 document.querySelector("#clip-details-close").addEventListener("click", closeClipDetails);
 document.querySelector("#clip-details-modal").addEventListener("close", (event) => {
     event.currentTarget.querySelector("video")?.pause();
+    openDetailClip = null;
 });
 document.querySelector("#clip-details-modal").addEventListener("click", (event) => {
     if (event.target === event.currentTarget) closeClipDetails();

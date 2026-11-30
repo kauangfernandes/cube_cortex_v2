@@ -1824,6 +1824,7 @@ h2 {
 }
 
 .clip-card {
+    position: relative;
     min-width: 0;
     overflow: hidden;
     border: 1px solid var(--line);
@@ -1835,10 +1836,51 @@ h2 {
     display: block;
     margin-top: 10px;
     color: var(--text);
+    font-size: 0.95rem;
 }
 
 .clip-details-info p {
     margin: 4px 0 8px;
+    color: #e2e8f0;
+    font-size: 1.02rem;
+    line-height: 1.55;
+}
+
+.clip-select {
+    position: absolute;
+    z-index: 1;
+    top: 8px;
+    left: 8px;
+    width: 18px;
+    height: 18px;
+    accent-color: var(--cyan);
+    cursor: pointer;
+}
+
+.clip-batch-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 0 14px;
+}
+
+.clip-batch-progress {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    color: #e2e8f0;
+    font-size: 0.85rem;
+}
+
+.clip-batch-progress[hidden] {
+    display: none;
+}
+
+.clip-batch-progress progress {
+    width: 110px;
+    accent-color: var(--cyan);
 }
 
 .clip-media-status a {
@@ -1989,7 +2031,8 @@ h2 {
 
 .clip-details-info h3 {
     color: var(--text);
-    font-size: 16px;
+    font-size: 1.35rem;
+    font-weight: 700;
 }
 
 .clip-card-actions {
@@ -2024,6 +2067,12 @@ h2 {
     border-color: rgba(165, 103, 255, 0.6);
     background: rgba(138, 43, 226, 0.2);
     color: #d7bcff;
+}
+
+.clip-card-actions .analyze-clip-button {
+    border-color: rgba(0, 229, 255, 0.6);
+    background: rgba(0, 229, 255, 0.12);
+    color: var(--cyan);
 }
 
 .clip-card-actions .auto-edit-clip-button:disabled {

@@ -1,0 +1,171 @@
+"""Testes de enriquecimento individual e processamento sequencial."""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from flask import Flask
+
+from app.database import DatabaseManager, init_db
+from app.routes import clips_routes
+from app.services import ai_manager, clip_analyzer
+
+
+class ClipAnalyzerTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.factory = lambda: DatabaseManager(self.root / "test.db")
+        with patch("app.database.DatabaseManager", self.factory):
+            init_db()
+        self.raw = self.root / "raw"
+        self.raw.mkdir()
+        self.source = self.raw / "clip.mp4"
+        self.source.write_bytes(b"fixture")
+        with self.factory() as connection:
+            connection.execute(
+                "INSERT INTO channels (id, platform, channel_name) VALUES (1, 'kick', 'Ana')"
+            )
+            connection.executemany(
+                """INSERT INTO clips (id, channel_id, source_type, file_path, title, duration_seconds,
+                                      ai_summary, viral_score)
+                   VALUES (?, 1, 'live', ?, ?, 20, ?, ?)""",
+                [(1, str(self.source), "destaque na live", "", 0),
+                 (2, str(self.source), "Jogando xadrez", "Resumo", 5),
+                 (3, str(self.source), "Outro", "Resumo", 0)],
+            )
+        for module in (clip_analyzer, ai_manager, clips_routes):
+            patcher = patch.object(module, "DatabaseManager", self.factory)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        raw = patch.object(clip_analyzer, "CLIPS_RAW_DIR", self.raw)
+        raw.start()
+        self.addCleanup(raw.stop)
+        self.app = Flask(__name__)
+        self.app.register_blueprint(clips_routes.clips_bp)
+        self.queue = clip_analyzer.ClipAnalysisQueue()
+        queue = patch.object(clips_routes, "_clip_analysis_queue", self.queue)
+        queue.start()
+        self.addCleanup(queue.stop)
+        self.client = self.app.test_client()
+
+    def test_individual_transcribes_and_updates_metadata(self):
+        model = SimpleNamespace(transcribe=lambda audio: (
+            iter([SimpleNamespace(text="Vitória incrível! Consegui vencer.")]), None))
+        with patch.object(ai_manager.AIManager, "is_enabled", return_value=True), \
+                patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([(1, 2, 0.9)], True)), \
+                patch.object(ai_manager.AIManager, "_whisper_audio", return_value=nullcontext("pcm")), \
+                patch.object(ai_manager.AIManager, "get_whisper_model", return_value=model) as get_model:
+            response = self.client.post("/api/clips/1/analyze")
+        self.assertEqual(response.status_code, 200)
+        get_model.assert_called_once_with("lite")
+        clip = response.json["data"]["clip"]
+        self.assertIn("Vitória incrível", clip["title"])
+        self.assertIn("Vitória incrível", clip["description"])
+        self.assertIn("Vitória incrível", clip["ai_summary"])
+        self.assertIn("#kick", clip["hashtags"])
+        self.assertGreater(clip["viral_score"], 0)
+        with self.factory() as connection:
+            row = connection.execute("SELECT * FROM clips WHERE id = 1").fetchone()
+        self.assertEqual(row["title"], clip["title"])
+        self.assertEqual(json.loads(row["hashtags_json"]), clip["hashtags"])
+        self.assertEqual(row["viral_score"], clip["viral_score"])
+
+    def test_fallback_is_honest_and_missing_original_is_rejected(self):
+        with patch.object(ai_manager.AIManager, "is_enabled", return_value=True), \
+                patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([(1, 2, 0.8)], True)), \
+                patch.object(ai_manager.AIManager, "get_whisper_model", side_effect=ImportError("whisper")):
+            response = self.client.post("/api/clips/2/analyze")
+        self.assertEqual(response.status_code, 200)
+        result = response.json["data"]
+        self.assertIn("Jogando xadrez", result["clip"]["title"])
+        self.assertIn("não está disponível", result["clip"]["ai_summary"])
+        self.assertIn("picos de energia", result["clip"]["ai_summary"])
+        self.assertTrue(result["warnings"])
+        with self.factory() as connection:
+            connection.execute("UPDATE clips SET file_path = ? WHERE id = 1", (str(self.root / "outside.mp4"),))
+        self.assertEqual(self.client.post("/api/clips/1/analyze").status_code, 404)
+        self.assertEqual(self.client.post("/api/clips/999/analyze").status_code, 404)
+
+    def test_repeated_fallback_does_not_duplicate_channel_name(self):
+        with patch.object(ai_manager.AIManager, "is_enabled", return_value=False), \
+                patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([(1, 2, 0.8)], True)):
+            first = self.client.post("/api/clips/2/analyze").json["data"]["clip"]
+            second = self.client.post("/api/clips/2/analyze").json["data"]["clip"]
+        self.assertEqual(first["title"], "Ana: Jogando xadrez")
+        self.assertEqual(second["title"], first["title"])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg indisponível")
+    def test_real_audio_analysis_without_whisper(self):
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=5",
+             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "4",
+             "-c:v", "mpeg4", "-c:a", "aac", str(self.source)],
+            check=True, capture_output=True,
+        )
+        with patch.object(ai_manager.AIManager, "is_enabled", return_value=False):
+            response = self.client.post("/api/clips/1/analyze")
+        self.assertEqual(response.status_code, 200)
+        clip = response.json["data"]["clip"]
+        self.assertIn("áudio", clip["ai_summary"])
+        self.assertGreaterEqual(clip["viral_score"], 0)
+        self.assertLessEqual(clip["viral_score"], 10)
+
+    def test_batch_is_sequential_reports_errors_and_conflicts(self):
+        entered = threading.Event()
+        release = threading.Event()
+        order = []
+
+        def analyze(_service, clip_id):
+            order.append(clip_id)
+            if clip_id == 1:
+                entered.set()
+                self.assertTrue(release.wait(5))
+            if clip_id == 2:
+                raise ValueError("arquivo inválido")
+            return {"id": clip_id, "analysis_warnings": []}
+
+        with patch.object(clip_analyzer.ClipAnalyzerService, "analyze_and_enrich_clip", analyze):
+            try:
+                response = self.client.post("/api/clips/analyze-batch", json={"clip_ids": [1, 2, 3, 1]})
+                self.assertEqual(response.status_code, 202)
+                self.assertTrue(entered.wait(2))
+                status = self.client.get("/api/clips/analyze-batch/status").json["data"]
+                self.assertEqual((status["running"], status["total"], status["completed"]), (True, 3, 0))
+                self.assertEqual(self.client.post("/api/clips/3/analyze").status_code, 409)
+                self.assertEqual(self.client.post("/api/clips/analyze-batch", json={"clip_ids": [3]}).status_code, 409)
+            finally:
+                release.set()
+            deadline = time.monotonic() + 5
+            while self.queue.status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.01)
+            status = self.queue.status()
+        self.assertFalse(status["running"])
+        self.assertEqual(order, [1, 2, 3])
+        self.assertEqual(status["completed"], 3)
+        self.assertEqual(status["updated_ids"], [1, 3])
+        self.assertEqual(status["failed"][0]["id"], 2)
+        self.assertIn("arquivo inválido", status["failed"][0]["message"])
+
+    def test_pending_query_and_invalid_requests(self):
+        with patch.object(self.queue, "start", return_value={"running": True}) as start:
+            response = self.client.post("/api/clips/analyze-batch", json={"only_unscored": True})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(set(start.call_args.args[0]), {1, 3})
+        for payload in ({}, {"clip_ids": []}, {"clip_ids": [True]}, {"clip_ids": [0]},
+                        {"clip_ids": [1], "only_unscored": True}, {"only_unscored": False}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post("/api/clips/analyze-batch", json=payload).status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

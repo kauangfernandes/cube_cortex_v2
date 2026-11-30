@@ -15,9 +15,11 @@ from werkzeug.utils import secure_filename
 from app.database import DatabaseManager
 from app.engines.video_engine import ClipNotFoundError, VideoEngine, VideoSourceError, normalize_crop
 from app.services.auto_editor import AutoEditBusyError, AutoEditorService
+from app.services.clip_analyzer import AnalysisBusyError, ClipAnalysisQueue
 from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, STORAGE_DIR, THUMBS_DIR
 
 clips_bp = Blueprint("clips", __name__)
+_clip_analysis_queue = ClipAnalysisQueue()
 
 _MEDIA_DIRECTORIES = {
     "clips_raw": CLIPS_RAW_DIR,
@@ -153,6 +155,65 @@ def list_clips() -> tuple[Response, int]:
         return _error(f"Não foi possível consultar os clipes: {exc}", 500, "database_error")
     except (ValueError, TypeError) as exc:
         return _error(f"Metadados de clipe inválidos: {exc}", 500, "metadata_error")
+
+
+@clips_bp.post("/api/clips/<int:clip_id>/analyze")
+def analyze_clip(clip_id: int) -> tuple[Response, int]:
+    try:
+        clip = _clip_analysis_queue.analyze_one(clip_id)
+        return jsonify({"status": "ok", "data": {"clip": clip, "warnings": clip["analysis_warnings"]}}), 200
+    except AnalysisBusyError as exc:
+        return _error(str(exc), 409, "analysis_busy")
+    except (ClipNotFoundError, VideoSourceError) as exc:
+        return _error(str(exc), 404, "clip_unavailable")
+    except FileNotFoundError:
+        return _error("FFmpeg ou ffprobe não está disponível.", 503, "ffmpeg_unavailable")
+    except subprocess.TimeoutExpired:
+        return _error("A análise de áudio excedeu o tempo limite.", 504, "analysis_timeout")
+    except subprocess.CalledProcessError as exc:
+        current_app.logger.error("Falha na análise de áudio do clipe %s: %s", clip_id, exc.stderr)
+        return _error("Não foi possível analisar o áudio do clipe.", 422, "analysis_error")
+    except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
+        current_app.logger.exception("Falha ao analisar o clipe %s", clip_id)
+        return _error(f"Não foi possível analisar o clipe: {exc}", 500, "analysis_error")
+
+
+@clips_bp.post("/api/clips/analyze-batch")
+def analyze_batch() -> tuple[Response, int]:
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("O corpo da requisição deve ser um objeto JSON.", 400, "invalid_request")
+    ids = payload.get("clip_ids")
+    pending = payload.get("only_unscored")
+    if ids is not None and pending is None:
+        if (not isinstance(ids, list) or not ids or any(
+                isinstance(item, bool) or not isinstance(item, int) or item < 1 for item in ids)):
+            return _error("clip_ids deve conter identificadores inteiros positivos.", 400, "invalid_request")
+        clip_ids = list(dict.fromkeys(ids))
+    elif ids is None and pending is True:
+        try:
+            with DatabaseManager() as connection:
+                clip_ids = [int(row["id"]) for row in _clip_rows(
+                    connection, "WHERE c.ai_summary IS NULL OR trim(c.ai_summary) = '' "
+                    "OR c.viral_score IS NULL OR c.viral_score <= 0"
+                )]
+        except sqlite3.Error as exc:
+            return _error(f"Não foi possível consultar os clipes: {exc}", 500, "database_error")
+    else:
+        return _error("Informe clip_ids ou only_unscored: true.", 400, "invalid_request")
+    try:
+        status = _clip_analysis_queue.start(clip_ids)
+        return jsonify({"status": "ok", "data": status}), 202 if clip_ids else 200
+    except AnalysisBusyError as exc:
+        return _error(str(exc), 409, "analysis_busy")
+    except RuntimeError as exc:
+        current_app.logger.exception("Não foi possível iniciar a fila de análise")
+        return _error(f"Não foi possível iniciar a fila: {exc}", 503, "analysis_error")
+
+
+@clips_bp.get("/api/clips/analyze-batch/status")
+def analyze_batch_status() -> tuple[Response, int]:
+    return jsonify({"status": "ok", "data": _clip_analysis_queue.status()}), 200
 
 
 @clips_bp.get("/api/editor/frames/<int:clip_id>")
