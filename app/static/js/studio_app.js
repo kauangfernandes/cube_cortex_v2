@@ -626,14 +626,13 @@ async function searchContent(query) {
     }
 }
 
-function createClipCard(clip, includeActions = true) {
+function createClipCard(clip) {
     const card = document.createElement("article");
     card.className = "clip-card";
     const media = document.createElement("div");
     media.className = "clip-card-media";
     if (clip.file_url) {
         const video = document.createElement("video");
-        video.controls = true;
         video.preload = "metadata";
         video.playsInline = true;
         video.src = clip.file_url;
@@ -666,12 +665,75 @@ function createClipCard(clip, includeActions = true) {
         : clip.status === "edited" ? "Editado" : "Capturado";
     meta.append(kind, status);
     body.append(title, meta);
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "secondary-button clip-open-button";
+    open.textContent = "Abrir / Detalhes";
+    open.addEventListener("click", () => openClipDetails(clip));
+    body.append(open);
+    card.append(media, body);
+    return card;
+}
 
-    const details = document.createElement("details");
-    details.className = "clip-details";
-    const summary = document.createElement("summary");
-    summary.textContent = "Detalhes / IA";
-    details.append(summary);
+function openClipDetails(clip) {
+    const modal = document.querySelector("#clip-details-modal");
+    modal.dataset.clipId = String(clip.id);
+    renderClipDetails(clip);
+    if (!modal.open) modal.showModal();
+    document.querySelector("#clip-details-close").focus();
+}
+
+function closeClipDetails() {
+    const modal = document.querySelector("#clip-details-modal");
+    if (modal.open) modal.close();
+}
+
+function renderClipDetails(clip) {
+    const content = document.querySelector("#clip-details-content");
+    const media = document.createElement("div");
+    media.className = "clip-details-preview";
+    const player = document.createElement("video");
+    player.controls = true;
+    player.playsInline = true;
+    player.preload = "metadata";
+    if (clip.thumbnail_url) player.poster = clip.thumbnail_url;
+    const original = clip.media?.original_video;
+    const edited = clip.media?.edited_video;
+    const initialUrl = edited || original || clip.file_url;
+    if (initialUrl) player.src = initialUrl;
+    media.append(player);
+    if (original && edited) {
+        const switcher = document.createElement("div");
+        switcher.className = "clip-video-switch";
+        for (const [label, url] of [["Vídeo Original", original], ["Vídeo Editado", edited]]) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary-button";
+            button.textContent = label;
+            button.setAttribute("aria-pressed", String(url === initialUrl));
+            button.addEventListener("click", () => {
+                if (player.getAttribute("src") !== url) {
+                    player.pause();
+                    player.src = url;
+                    player.load();
+                }
+                switcher.querySelectorAll("button").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+            });
+            switcher.append(button);
+        }
+        media.append(switcher);
+    } else if (!initialUrl) {
+        const unavailable = document.createElement("p");
+        unavailable.className = "muted-copy";
+        unavailable.textContent = "Vídeo indisponível.";
+        media.append(unavailable);
+    }
+
+    const details = document.createElement("div");
+    details.className = "clip-details-info";
+    const title = document.createElement("h3");
+    title.textContent = clip.title || "Clipe sem título";
+    details.append(title);
     for (const [label, value] of [
         ["Resumo da IA", clip.ai_summary || "Resumo indisponível."],
         ["Descrição", clip.description || "Descrição indisponível."],
@@ -720,9 +782,9 @@ function createClipCard(clip, includeActions = true) {
         }
         details.append(line);
     }
-    body.append(details);
+    content.replaceChildren(media, details);
 
-    if (includeActions) {
+    {
         const actions = document.createElement("div");
         actions.className = "clip-card-actions";
         const editVideo = document.createElement("button");
@@ -748,6 +810,7 @@ function createClipCard(clip, includeActions = true) {
                     void refreshClipViews();
                 },
             };
+            closeClipDetails();
             const overlay = document.createElement("div");
             overlay.className = "editor-overlay";
             overlay.innerHTML = `
@@ -812,6 +875,7 @@ function createClipCard(clip, includeActions = true) {
                 });
                 showToast("Clipe auto-editado com sucesso!");
                 if (data.clip.auto_edit_warnings?.length) showToast(data.clip.auto_edit_warnings.join(" "), "info");
+                Object.assign(clip, data.clip);
                 await refreshClipViews();
             } catch (error) {
                 showToast(error.message || "Não foi possível autoeditar o clipe.", "error");
@@ -821,6 +885,8 @@ function createClipCard(clip, includeActions = true) {
                     button.disabled = false;
                     button.querySelector("span").textContent = "Auto-Editar IA";
                 });
+                const modal = document.querySelector("#clip-details-modal");
+                if (modal.open && modal.dataset.clipId === id) renderClipDetails(clip);
             }
         });
         const editImage = document.createElement("button");
@@ -831,8 +897,9 @@ function createClipCard(clip, includeActions = true) {
             try {
                 const player = media.querySelector("video");
                 const imageUrl = blank ? null : clip.file_url
-                    ? await captureVideoFrame(clip.file_url, player)
+                    ? await captureVideoFrame(player?.getAttribute("src") || clip.file_url, player)
                     : clip.thumbnail_url;
+                closeClipDetails();
                 await editorRegistry.open(blank ? "konva" : "image", {
                     clipId: clip.id,
                     imageUrl,
@@ -847,12 +914,6 @@ function createClipCard(clip, includeActions = true) {
                             if (clip.media) clip.media.cover_image = saved.media_url;
                             const video = media.querySelector("video");
                             if (video) video.poster = saved.media_url;
-                            else {
-                                const image = document.createElement("img");
-                                image.src = saved.media_url;
-                                image.alt = `Thumbnail de ${clip.title}`;
-                                media.replaceChildren(image);
-                            }
                         }
                         showToast("Thumbnail salva.");
                         void refreshClipViews();
@@ -868,18 +929,18 @@ function createClipCard(clip, includeActions = true) {
         blankCover.textContent = "Criar Capa em Branco";
         blankCover.addEventListener("click", () => void openImageEditor(true));
         actions.append(editVideo, autoEdit, editImage, blankCover);
-        if (clip.status === "edited" && clip.file_url) {
-            const publishButton = document.createElement("button");
-            publishButton.type = "button";
-            publishButton.className = "publish-clip-button";
-            publishButton.textContent = "Publicar";
-            publishButton.addEventListener("click", () => void openPublishModal(clip));
-            actions.append(publishButton);
-        }
-        body.append(actions);
+        const publishButton = document.createElement("button");
+        publishButton.type = "button";
+        publishButton.className = "publish-clip-button";
+        publishButton.textContent = "Publicar";
+        publishButton.disabled = !clip.file_url || !["edited", "published"].includes(clip.status);
+        publishButton.addEventListener("click", () => {
+            closeClipDetails();
+            void openPublishModal(clip);
+        });
+        actions.append(publishButton);
+        details.append(actions);
     }
-    card.append(media, body);
-    return card;
 }
 
 function updateClipCarouselControls(carousel) {
@@ -1078,8 +1139,10 @@ async function loadActiveClips() {
         const clips = (await Promise.all(channelIds.map((id) =>
             fetchClips(`?channel_id=${encodeURIComponent(id)}`)))).flat();
         if (revision !== activeClipsRevision) return;
+        const hadClips = state.activeClipsCount > 0;
         state.activeClips = clips;
         state.activeClipsCount = state.activeClips.length;
+        if (!hadClips && state.activeClipsCount) document.querySelector("#active-clips-accordion").open = true;
         renderClipGroups("active", state.activeClips, "Nenhum clipe associado aos canais ativos ainda.");
         document.querySelector("#clear-active-clips").disabled = state.activeClipsCount === 0;
         document.querySelector("#analyze-highlights-button").disabled =
@@ -1731,6 +1794,19 @@ async function initializeRecentChannels() {
 
 initializeClipCarousels();
 initializeFeedAccordions();
+document.querySelector("#clip-details-close").addEventListener("click", closeClipDetails);
+document.querySelector("#clip-details-modal").addEventListener("close", (event) => {
+    event.currentTarget.querySelector("video")?.pause();
+});
+document.querySelector("#clip-details-modal").addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeClipDetails();
+});
+document.querySelector("#clip-details-modal").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+        event.preventDefault();
+        closeClipDetails();
+    }
+});
 document.querySelector("#stream-layout-toggle").addEventListener("click", () => {
     state.streamGrid = !state.streamGrid;
     if (state.viewingExternal && state.focusedKey) {

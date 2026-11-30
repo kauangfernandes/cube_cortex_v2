@@ -842,9 +842,16 @@ h2 {
     box-shadow: 0 16px 36px rgba(0, 0, 0, 0.13);
 }
 
-.player-card,
-.active-clips-card {
+.player-card {
     padding: 18px;
+}
+
+.active-clips-card {
+    grid-column: 1 / -1;
+}
+
+.clear-active-button {
+    justify-self: end;
 }
 
 .studio-accordion {
@@ -1271,13 +1278,6 @@ h2 {
     font-variant-numeric: tabular-nums;
 }
 
-.cut-tools-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    gap: 18px;
-}
-
 .tool-number {
     color: #5d687c;
     font-size: 12px;
@@ -1401,10 +1401,6 @@ h2 {
 .suggestion-row button:hover,
 .active-clip-row button:hover {
     background: rgba(0, 229, 255, 0.16);
-}
-
-.active-clips-card .card-heading {
-    margin-bottom: 12px;
 }
 
 .text-button {
@@ -1796,26 +1792,13 @@ h2 {
     background: var(--panel);
 }
 
-.clip-details {
-    margin: 10px 0;
-    color: var(--muted);
-    font-size: 11px;
-    overflow-wrap: anywhere;
-}
-
-.clip-details summary {
-    color: var(--cyan);
-    cursor: pointer;
-    font-weight: 700;
-}
-
-.clip-details strong {
+.clip-details-info strong {
     display: block;
     margin-top: 10px;
     color: var(--text);
 }
 
-.clip-details p {
+.clip-details-info p {
     margin: 4px 0 8px;
 }
 
@@ -1866,6 +1849,80 @@ h2 {
     gap: 10px;
     color: #7f8a9e;
     font-size: 9px;
+}
+
+.clip-open-button {
+    width: 100%;
+}
+
+.clip-details-modal {
+    width: min(1050px, calc(100% - 32px));
+    max-height: min(90vh, 900px);
+    padding: 0;
+    overflow-y: auto;
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    background: #111621;
+    color: var(--text);
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.6);
+}
+
+.clip-details-modal::backdrop {
+    background: rgba(3, 5, 9, 0.82);
+    backdrop-filter: blur(9px);
+}
+
+.clip-details-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 15px 18px;
+    border-bottom: 1px solid var(--line);
+}
+
+.clip-details-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 20px;
+    padding: 20px;
+}
+
+.clip-details-preview {
+    min-width: 0;
+}
+
+.clip-details-preview video {
+    display: block;
+    width: 100%;
+    max-height: 60vh;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    background: #080a0e;
+}
+
+.clip-video-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.clip-video-switch [aria-pressed="true"] {
+    border-color: var(--cyan);
+    color: var(--cyan);
+}
+
+.clip-details-info {
+    min-width: 0;
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.clip-details-info h3 {
+    color: var(--text);
+    font-size: 16px;
 }
 
 .clip-card-actions {
@@ -2936,11 +2993,6 @@ h2 {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .studio-side-column {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        align-items: start;
-    }
-
     .connection-grid {
         grid-template-columns: 1fr;
     }
@@ -3030,18 +3082,16 @@ h2 {
         grid-template-columns: 1fr;
     }
 
-    .cut-tools-grid {
-        grid-template-columns: 1fr;
-        gap: 12px;
-    }
-
     .surface-card {
         border-radius: 12px;
     }
 
-    .player-card,
-    .active-clips-card {
+    .player-card {
         padding: 14px;
+    }
+
+    .clip-details-content {
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .player-frame {

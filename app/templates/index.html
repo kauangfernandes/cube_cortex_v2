@@ -196,87 +196,6 @@
                             </div>
                         </article>
 
-                        <details class="surface-card studio-accordion live-feed-card">
-                            <summary class="accordion-heading">
-                                <div>
-                                    <p class="eyebrow">ÁUDIO DA TRANSMISSÃO</p>
-                                    <h2>Transcrição em Tempo Real</h2>
-                                </div>
-                                <span class="accordion-chevron" aria-hidden="true"></span>
-                            </summary>
-                            <div class="accordion-content">
-                                <div class="live-feed" id="live-transcript" role="log" aria-label="Transcrição em tempo real" tabindex="0">
-                                    <p class="empty-note">Aguardando análise da live.</p>
-                                </div>
-                            </div>
-                        </details>
-
-                        <div class="cut-tools-grid">
-                            <details class="surface-card studio-accordion">
-                                <summary class="accordion-heading">
-                                    <div>
-                                        <p class="eyebrow">CONTROLE MANUAL</p>
-                                        <h2>Criar corte</h2>
-                                    </div>
-                                    <span class="accordion-chevron" aria-hidden="true"></span>
-                                </summary>
-                                <div class="accordion-content">
-                                    <form id="manual-clip-form" class="stack-form">
-                                        <label class="field-label">Título do clipe
-                                            <input id="clip-title" name="title" type="text" placeholder="Dê um nome ao momento" required>
-                                        </label>
-                                        <div class="time-fields">
-                                            <label class="field-label">Início (s)
-                                                <input id="clip-start" name="start_sec" type="number" min="0" step="1" value="0" required>
-                                            </label>
-                                            <label class="field-label">Fim (s)
-                                                <input id="clip-end" name="end_sec" type="number" min="1" step="1" value="30" required>
-                                            </label>
-                                        </div>
-                                        <p class="muted-copy" id="live-clip-hint" hidden>Na live, a diferença entre fim e início captura os próximos segundos (máximo de 600 s).</p>
-                                        <button class="secondary-button full-width" id="create-clip-button" type="submit" disabled>
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z"></path><path d="M4 5v14"></path></svg>
-                                            Gerar corte manual
-                                        </button>
-                                    </form>
-                                </div>
-                            </details>
-
-                            <details class="surface-card studio-accordion auto-cut-card">
-                                <summary class="accordion-heading">
-                                    <div>
-                                        <p class="eyebrow">IA SOB DEMANDA</p>
-                                        <h2>Momentos sugeridos</h2>
-                                    </div>
-                                    <span class="accordion-chevron" aria-hidden="true"></span>
-                                </summary>
-                                <div class="accordion-content">
-                                    <p class="muted-copy">Com IA ativa, a live é vigiada em segmentos de 45 s. Destaques que atingem o limiar configurado geram cortes; também é possível analisar um clipe capturado.</p>
-                                    <button class="secondary-button full-width" id="analyze-highlights-button" type="button" disabled>
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m5 12V9m5 9V4m5 14v-7"></path><path d="m3 13 5-4 5 2 7-6"></path></svg>
-                                        Analisar destaques
-                                    </button>
-                                    <div class="suggestions-list" id="suggestions-list">
-                                        <p class="empty-note">Os destaques sugeridos aparecerão aqui.</p>
-                                    </div>
-                                </div>
-                            </details>
-                        </div>
-
-                        <article class="surface-card active-clips-card">
-                            <div class="card-heading">
-                                <div>
-                                    <p class="eyebrow">SESSÃO ATUAL</p>
-                                    <h2>Clipes ativos</h2>
-                                </div>
-                                <button class="text-button" id="clear-active-clips" type="button" disabled>
-                                    Limpar lista ativa
-                                </button>
-                            </div>
-                            <div class="clip-channel-groups" id="active-clips-groups">
-                                <p class="empty-note">Busque um conteúdo para ver os clipes desta sessão.</p>
-                            </div>
-                        </article>
                     </div>
 
                     <aside class="studio-side-column">
@@ -350,7 +269,75 @@
                                 </button>
                             </div>
                         </details>
+                        <details class="surface-card studio-accordion live-feed-card">
+                            <summary class="accordion-heading">
+                                <div>
+                                    <p class="eyebrow">ÁUDIO DA TRANSMISSÃO</p>
+                                    <h2>Transcrição em Tempo Real</h2>
+                                </div>
+                                <span class="accordion-chevron" aria-hidden="true"></span>
+                            </summary>
+                            <div class="accordion-content">
+                                <div class="live-feed" id="live-transcript" role="log" aria-label="Transcrição em tempo real" tabindex="0">
+                                    <p class="empty-note">Aguardando análise da live.</p>
+                                </div>
+                            </div>
+                        </details>
+                        <details class="surface-card studio-accordion">
+                            <summary class="accordion-heading">
+                                <div><p class="eyebrow">CONTROLE MANUAL</p><h2>Criar corte</h2></div>
+                                <span class="accordion-chevron" aria-hidden="true"></span>
+                            </summary>
+                            <div class="accordion-content">
+                                <form id="manual-clip-form" class="stack-form">
+                                    <label class="field-label">Título do clipe
+                                        <input id="clip-title" name="title" type="text" placeholder="Dê um nome ao momento" required>
+                                    </label>
+                                    <div class="time-fields">
+                                        <label class="field-label">Início (s)
+                                            <input id="clip-start" name="start_sec" type="number" min="0" step="1" value="0" required>
+                                        </label>
+                                        <label class="field-label">Fim (s)
+                                            <input id="clip-end" name="end_sec" type="number" min="1" step="1" value="30" required>
+                                        </label>
+                                    </div>
+                                    <p class="muted-copy" id="live-clip-hint" hidden>Na live, a diferença entre fim e início captura os próximos segundos (máximo de 600 s).</p>
+                                    <button class="secondary-button full-width" id="create-clip-button" type="submit" disabled>
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z"></path><path d="M4 5v14"></path></svg>
+                                        Gerar corte manual
+                                    </button>
+                                </form>
+                            </div>
+                        </details>
+                        <details class="surface-card studio-accordion auto-cut-card">
+                            <summary class="accordion-heading">
+                                <div><p class="eyebrow">IA SOB DEMANDA</p><h2>Momentos sugeridos</h2></div>
+                                <span class="accordion-chevron" aria-hidden="true"></span>
+                            </summary>
+                            <div class="accordion-content">
+                                <p class="muted-copy">Com IA ativa, a live é vigiada em segmentos de 45 s. Destaques que atingem o limiar configurado geram cortes; também é possível analisar um clipe capturado.</p>
+                                <button class="secondary-button full-width" id="analyze-highlights-button" type="button" disabled>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m5 12V9m5 9V4m5 14v-7"></path><path d="m3 13 5-4 5 2 7-6"></path></svg>
+                                    Analisar destaques
+                                </button>
+                                <div class="suggestions-list" id="suggestions-list">
+                                    <p class="empty-note">Os destaques sugeridos aparecerão aqui.</p>
+                                </div>
+                            </div>
+                        </details>
                     </aside>
+                    <details class="surface-card studio-accordion active-clips-card" id="active-clips-accordion">
+                        <summary class="accordion-heading">
+                            <div><p class="eyebrow">SESSÃO ATUAL</p><h2>Clipes ativos</h2></div>
+                            <span class="accordion-chevron" aria-hidden="true"></span>
+                        </summary>
+                        <div class="accordion-content">
+                            <button class="text-button clear-active-button" id="clear-active-clips" type="button" disabled>Limpar lista ativa</button>
+                            <div class="clip-channel-groups" id="active-clips-groups">
+                                <p class="empty-note">Busque um conteúdo para ver os clipes desta sessão.</p>
+                            </div>
+                        </div>
+                    </details>
                 </div>
             </section>
 
@@ -472,6 +459,13 @@
     </div>
 
     <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+    <dialog id="clip-details-modal" class="clip-details-modal" aria-labelledby="clip-details-title">
+        <div class="clip-details-header">
+            <h2 id="clip-details-title">Detalhes do clipe</h2>
+            <button type="button" class="icon-button" id="clip-details-close" aria-label="Fechar detalhes">×</button>
+        </div>
+        <div id="clip-details-content" class="clip-details-content"></div>
+    </dialog>
     <div id="editor-modal-root"></div>
     <div id="publishing-modal-root"></div>
     <script src="https://unpkg.com/konva@9/konva.min.js"></script>
