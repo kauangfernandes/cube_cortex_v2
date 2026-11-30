@@ -54,7 +54,7 @@ def _clip_rows(connection: sqlite3.Connection, where_clause: str = "",
                    ch.avatar_url AS channel_avatar
             FROM clips AS c LEFT JOIN channels AS ch ON ch.id = c.channel_id
             {where_clause}
-            ORDER BY c.created_at DESC, c.id DESC""",
+            ORDER BY COALESCE(c.created_at, '') DESC, c.id DESC""",
         parameters,
     ).fetchall()
 
@@ -91,6 +91,7 @@ def _serialize_clip(row: sqlite3.Row) -> dict:
         "file_url": edited or original, "thumbnail_url": cover,
         "duration_seconds": row["duration_seconds"], "status": row["status"],
         "hashtags_json": row["hashtags_json"], "created_at": row["created_at"],
+        "viral_score": round(float(row["viral_score"]), 1),
     }
 
 

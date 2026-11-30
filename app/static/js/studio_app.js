@@ -672,6 +672,27 @@ async function searchContent(query) {
     }
 }
 
+function formatClipDate(value, full = false) {
+    const match = typeof value === "string" && value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (!match) return "Data indisponível";
+    return full ? `${match[3]}/${match[2]}/${match[1]} ${match[4]}:${match[5]}`
+        : `${match[3]}/${match[2]} · ${match[4]}:${match[5]}`;
+}
+
+function createViralBadge(clip) {
+    const badge = document.createElement("span");
+    const score = Number(clip.viral_score);
+    const valid = clip.viral_score != null && Number.isFinite(score) && score >= 0 && score <= 10;
+    badge.className = `clip-viral-badge${valid && score >= 7 ? " is-high" : ""}`;
+    badge.title = "Estimativa heurística baseada nos sinais disponíveis; não garante viralização.";
+    badge.setAttribute("aria-label", valid ? `Nota viral da IA: ${score.toFixed(1)} de 10` : "Nota viral indisponível");
+    const icon = document.createElement("i");
+    icon.className = "fa-solid fa-fire";
+    icon.setAttribute("aria-hidden", "true");
+    badge.append(icon, document.createTextNode(valid ? ` ${score.toFixed(1)}/10` : " —"));
+    return badge;
+}
+
 function createClipCard(clip) {
     const card = document.createElement("article");
     card.className = "clip-card";
@@ -709,12 +730,17 @@ function createClipCard(clip) {
     status.textContent = clip.status === "published"
         ? "Publicado"
         : clip.status === "edited" ? "Editado" : "Capturado";
-    meta.append(kind, status);
+    const created = document.createElement("span");
+    created.textContent = formatClipDate(clip.created_at);
+    meta.append(kind, status, created, createViralBadge(clip));
     body.append(title, meta);
     const open = document.createElement("button");
     open.type = "button";
     open.className = "secondary-button clip-open-button";
-    open.textContent = "Abrir / Detalhes";
+    const icon = document.createElement("i");
+    icon.className = "fa-solid fa-circle-info";
+    icon.setAttribute("aria-hidden", "true");
+    open.append(icon, document.createTextNode(" Detalhes"));
     open.addEventListener("click", () => openClipDetails(clip));
     body.append(open);
     card.append(media, body);
@@ -735,6 +761,10 @@ function closeClipDetails() {
 }
 
 function renderClipDetails(clip) {
+    const header = document.querySelector("#clip-details-metadata");
+    const created = document.createElement("span");
+    created.textContent = `Criado em ${formatClipDate(clip.created_at, true)}`;
+    header.replaceChildren(createViralBadge(clip), created);
     const content = document.querySelector("#clip-details-content");
     const media = document.createElement("div");
     media.className = "clip-details-preview";
@@ -1097,7 +1127,12 @@ function clearClipGroups(container) {
 
 function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
     const groups = new Map();
-    for (const clip of clips) {
+    const ordered = [...clips].sort((a, b) => {
+        const left = a.created_at || "";
+        const right = b.created_at || "";
+        return (left < right ? 1 : left > right ? -1 : 0) || Number(b.id) - Number(a.id);
+    });
+    for (const clip of ordered) {
         const key = clip.channel_id == null ? "unassigned" : String(clip.channel_id);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(clip);

@@ -115,7 +115,7 @@ def capture_segment(context: MediaContext, output: Path, duration: int, stop: th
 def save_live_clip(
     context: MediaContext, source: Path, start: float, end: float,
     stop: threading.Event, title: str, commit_lock: threading.Lock, *,
-    automatic: bool = False, metadata: dict | None = None,
+    automatic: bool = False, metadata: dict | None = None, chat_score: float = 0.0,
 ) -> dict:
     """Recorta com precisão, cria a thumbnail e persiste os arquivos juntos."""
     if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
@@ -153,6 +153,16 @@ def save_live_clip(
              "-update", "1", str(thumbnail)],
             stop, 30,
         )
+        if metadata is not None:
+            viral_score = metadata["viral_score"]
+        else:
+            try:
+                viral_score = AIManager().score_clip(output, clip_duration, chat_score)
+            except (OSError, RuntimeError, ValueError, AttributeError, sqlite3.Error,
+                    subprocess.SubprocessError) as exc:
+                logger.warning("Não foi possível pontuar o corte manual: %s", exc)
+                viral_score = 0.0
+        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with commit_lock:
             if stop.is_set():
                 raise CaptureStopped("Captura cancelada antes de salvar.")
@@ -168,18 +178,20 @@ def save_live_clip(
                 cursor = connection.execute(
                     """INSERT INTO clips (channel_id, source_type, source_url, title,
                        file_path, thumbnail_path, duration_seconds, status,
-                       description, ai_summary, hashtags_json)
-                       VALUES (?, 'live', ?, ?, ?, ?, ?, 'captured', ?, ?, ?)""",
+                       description, ai_summary, hashtags_json, viral_score, created_at)
+                       VALUES (?, 'live', ?, ?, ?, ?, ?, 'captured', ?, ?, ?, ?, ?)""",
                     (channel["id"], context.stream_or_video_url, title, str(output),
                      str(thumbnail), clip_duration, metadata["description"] if metadata else None,
                      metadata["ai_summary"] if metadata else None,
-                     json.dumps(metadata["hashtags"], ensure_ascii=False) if metadata else None),
+                     json.dumps(metadata["hashtags"], ensure_ascii=False) if metadata else None,
+                     viral_score, created_at),
                 )
                 clip_id = int(cursor.lastrowid)
         return {"id": clip_id, "channel_id": channel["id"],
                 "channel_name": context.channel_name, "source_type": "live", "title": title,
                 "file_path": str(output), "thumbnail_path": str(thumbnail),
-                "duration_seconds": clip_duration, "status": "captured"}
+                "duration_seconds": clip_duration, "status": "captured",
+                "viral_score": viral_score, "created_at": created_at}
     except Exception:
         output.unlink(missing_ok=True)
         thumbnail.unlink(missing_ok=True)
@@ -390,8 +402,17 @@ class LiveWatchWorker:
                         and float(h["score"]) >= LIVE_HIGHLIGHT_SCORE_THRESHOLD
                     ]
                     reason = str(max(matching, key=lambda h: float(h["score"]))["reason"])
+                    chat_score = AIManager.chat_peak_score(
+                        self._chat_analyzer.status()["spikes"],
+                        capture_start.timestamp() + event_start,
+                        capture_start.timestamp() + event_end,
+                    )
                     metadata = AIManager().generate_clip_metadata(
                         speech, context.channel_name or context.channel_handle, context.platform, reason,
+                        duration=event_end - event_start,
+                        audio_score=max((float(h.get("audio_score", 0.0)) for h in matching), default=0.0),
+                        chat_score=chat_score,
+                        scene_change=any("mudança de cena" in str(h["reason"]) for h in matching),
                     )
                     clip = save_live_clip(context, buffer, start, end,
                                           stop, metadata["title"], self._lock,

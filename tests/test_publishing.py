@@ -369,6 +369,7 @@ class PublishRouteTests(unittest.TestCase):
                     facecam_crop_json TEXT,
                     duration_seconds REAL,
                     hashtags_json TEXT,
+                    viral_score REAL NOT NULL DEFAULT 0.0,
                     created_at TEXT
                 );
                 """

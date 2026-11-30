@@ -1,6 +1,7 @@
 """Cortes manuais e fatiamento de vídeos/VODs com FFmpeg."""
 
 import json
+import logging
 import math
 import os
 import re
@@ -9,14 +10,18 @@ import sqlite3
 import subprocess
 import tempfile
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 
 from app.database import DatabaseManager
+from app.services.ai_manager import AIManager
 from config import (
     CHUNKS_DIR, CLIPS_EDITED_DIR, CLIPS_RAW_DIR, MAX_VOD_DURATION_BEFORE_SPLIT,
     VOD_CHUNK_SECONDS,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Crop(TypedDict):
@@ -301,13 +306,20 @@ class VideoEngine:
             text=True,
         )
 
+        try:
+            viral_score = AIManager().score_clip(output_path, duration)
+        except (OSError, RuntimeError, ValueError, AttributeError, sqlite3.Error,
+                subprocess.SubprocessError) as exc:
+            logger.warning("Não foi possível pontuar o corte manual: %s", exc)
+            viral_score = 0.0
+        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with DatabaseManager() as connection:
             cursor = connection.execute(
                 """
                 INSERT INTO clips (
                     channel_id, source_type, source_url, title, file_path,
-                    duration_seconds, status
-                ) VALUES (?, ?, ?, ?, ?, ?, 'captured')
+                    duration_seconds, status, viral_score, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'captured', ?, ?)
                 """,
                 (
                     channel_id,
@@ -316,6 +328,8 @@ class VideoEngine:
                     title,
                     str(output_path),
                     duration,
+                    viral_score,
+                    created_at,
                 ),
             )
             clip_id = int(cursor.lastrowid)
@@ -327,4 +341,6 @@ class VideoEngine:
             "file_path": str(output_path),
             "duration_seconds": duration,
             "status": "captured",
+            "viral_score": viral_score,
+            "created_at": created_at,
         }

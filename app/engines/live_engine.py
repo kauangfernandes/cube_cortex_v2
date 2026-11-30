@@ -199,12 +199,16 @@ class LiveEngine:
                 raise RuntimeError("Não há uma transmissão ao vivo ativa.")
             context = self.active_context
             stop = self._session_stop
+            worker = self.watch_worker
         buffer = CHUNKS_DIR / f"manual_live_{uuid.uuid4().hex}.ts"
         try:
             capture_segment(context, buffer, duration_seconds, stop)
+            capture_end = time.time()
+            spikes = worker.chat_status()["spikes"] if worker else []
+            chat_score = AIManager.chat_peak_score(spikes, capture_end - duration_seconds, capture_end)
             return save_live_clip(context, buffer, 0, float(duration_seconds), stop,
                                   title or context.title or "Corte da live", self._session_lock,
-                                  automatic=False)
+                                  automatic=False, chat_score=chat_score)
         finally:
             buffer.unlink(missing_ok=True)
 

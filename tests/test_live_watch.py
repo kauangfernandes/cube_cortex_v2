@@ -3,6 +3,7 @@
 import json
 import io
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from flask import Flask
 
 from app.database import DatabaseManager, init_db
 from app.engines.live_engine import LiveEngine
+from app.engines import video_engine
 from app.providers.base_provider import MediaContext
 from app.routes import clips_routes, services_routes, studio_routes
 from app.services import ai_manager, chat_analyzer, live_watch_worker, resource_monitor
@@ -139,10 +141,12 @@ class LiveWatchTests(unittest.TestCase):
         with patch.object(live_watch_worker, "capture_segment", side_effect=capture), \
                 patch.object(live_watch_worker.AIManager, "is_enabled", return_value=True), \
                 patch.object(live_watch_worker.AIManager, "analyze_highlights", return_value=[
-                    {"start": 12.0, "end": 14.0, "score": 0.9, "reason": "teste"},
+                    {"start": 12.0, "end": 14.0, "score": 0.9, "reason": "teste", "audio_score": 0.9},
                     {"start": 0.0, "end": 3.0, "score": 0.4, "reason": "baixo"},
                 ]), \
-                patch.object(live_watch_worker.ChatAnalyzer, "is_enabled", return_value=False):
+                patch.object(live_watch_worker.ChatAnalyzer, "status", return_value={
+                    "spikes": [{"start": time.time() - 35, "end": time.time() - 30, "score": 0.8}],
+                    "recent_messages": [], "chat_warning": None}):
             worker._watch(live_context(), stop)
         status = worker.status()
         self.assertEqual((status["cycles"], status["clips_count"]), (1, 1))
@@ -152,6 +156,8 @@ class LiveWatchTests(unittest.TestCase):
         self.assertIn("teste", row["ai_summary"])
         self.assertTrue(json.loads(row["hashtags_json"]))
         self.assertNotEqual(row["title"], "Live")
+        self.assertEqual(row["viral_score"], 4.8)
+        self.assertRegex(row["created_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
         self.assertTrue(Path(row["thumbnail_path"]).is_file())
         duration = float(subprocess.check_output(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -983,13 +989,17 @@ class LiveWatchTests(unittest.TestCase):
             engine.is_live = True
             engine.active_context = context
             with patch("app.engines.live_engine.CHUNKS_DIR", live_watch_worker.CHUNKS_DIR), \
-                    patch.object(live_watch_worker.AIManager, "is_enabled", side_effect=AssertionError("IA usada")):
+                    patch.object(live_watch_worker.AIManager, "is_enabled", return_value=False), \
+                    patch.object(live_watch_worker.AIManager, "get_whisper_model",
+                                 side_effect=AssertionError("IA usada")):
                 clip = engine.capture_live_instant_clip(2)
             self.assertTrue(Path(clip["file_path"]).is_file())
             self.assertTrue(Path(clip["thumbnail_path"]).is_file())
             with self.factory() as connection:
-                row = connection.execute("SELECT source_type, status FROM clips").fetchone()
-            self.assertEqual(tuple(row), ("live", "captured"))
+                row = connection.execute("SELECT source_type, status, viral_score, created_at FROM clips").fetchone()
+            self.assertEqual((row["source_type"], row["status"]), ("live", "captured"))
+            self.assertEqual(row["viral_score"], 0.0)
+            self.assertRegex(row["created_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
             self.assertEqual(list(live_watch_worker.CHUNKS_DIR.iterdir()), [])
         finally:
             server.shutdown()
@@ -1235,6 +1245,103 @@ class LiveWatchTests(unittest.TestCase):
         fallback = manager.generate_clip_metadata("", "Ana", "kick", "mudança de cena")
         self.assertIn("mudança de cena", fallback["ai_summary"])
         self.assertNotEqual(fallback["title"], "Live")
+
+    def test_viral_score_combines_signals_and_keeps_highlight_scale(self) -> None:
+        manager = ai_manager.AIManager()
+        baseline = manager.calculate_viral_score()
+        audio = manager.calculate_viral_score(audio_score=0.9)
+        speech = manager.calculate_viral_score("Vitória incrível! GANHEI!", 2, 0.9)
+        chat = manager.calculate_viral_score("Vitória incrível! GANHEI!", 2, 0.9, 0.8)
+        self.assertEqual(baseline, 0.0)
+        self.assertLess(audio, speech)
+        self.assertLess(speech, chat)
+        self.assertGreaterEqual(chat, 0)
+        self.assertLessEqual(chat, 10)
+        self.assertEqual(chat, round(chat, 1))
+        self.assertEqual(manager.chat_peak_score([
+            {"start": 10, "end": 20, "score": 0.9},
+            {"start": 30, "end": 40, "score": 0.6},
+        ], 31, 35), 0.6)
+        with patch.object(manager, "is_enabled", return_value=True), \
+                patch.dict(sys.modules, {"cv2": None}), \
+                patch.object(manager, "_detect_audio_peaks", return_value=([(1, 2, 0.9)], False)):
+            highlight = manager.analyze_highlights(self.root / "sample", "lite")[0]
+        self.assertEqual(highlight["score"], 0.9)
+        self.assertEqual(highlight["viral_score"], audio)
+
+    def test_clip_migration_adds_columns_and_backfills_null_dates(self) -> None:
+        from app.database import _migrate_clip_metadata
+
+        with sqlite3.connect(":memory:") as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("CREATE TABLE clips (id INTEGER PRIMARY KEY, thumbnail_path TEXT)")
+            connection.execute("INSERT INTO clips (id) VALUES (1)")
+            _migrate_clip_metadata(connection)
+            _migrate_clip_metadata(connection)
+            row = connection.execute("SELECT created_at, viral_score FROM clips").fetchone()
+            self.assertRegex(row["created_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+            self.assertEqual(row["viral_score"], 0.0)
+            connection.execute("UPDATE clips SET created_at = NULL, viral_score = 15")
+            _migrate_clip_metadata(connection)
+            row = connection.execute("SELECT created_at, viral_score FROM clips").fetchone()
+            self.assertIsNotNone(row["created_at"])
+            self.assertEqual(row["viral_score"], 10.0)
+
+    def test_manual_scoring_keeps_audio_when_transcription_fails(self) -> None:
+        manager = ai_manager.AIManager()
+        def analyze(_path, *, transcript):
+            transcript.append({"start": 1.0, "end": 2.0, "text": "Vitória incrível!"})
+            return [{"reason": "mudança de cena"}]
+
+        with patch.object(manager, "_detect_audio_peaks", return_value=([(1, 2, 0.9)], True)), \
+                patch.object(manager, "is_enabled", return_value=True), \
+                patch.object(manager, "analyze_highlights", side_effect=analyze):
+            combined = manager.score_clip(self.root / "sample", 2, 0.8)
+        with patch.object(manager, "_detect_audio_peaks", return_value=([(1, 2, 0.9)], True)), \
+                patch.object(manager, "is_enabled", return_value=True), \
+                patch.object(manager, "analyze_highlights", side_effect=RuntimeError("falhou")):
+            with self.assertLogs("app.services.ai_manager", level="WARNING"):
+                fallback = manager.score_clip(self.root / "sample", 2, 0.8)
+        self.assertEqual(fallback, 4.8)
+        self.assertGreater(combined, fallback)
+
+    def test_manual_vod_saves_score_and_local_creation_time(self) -> None:
+        with patch.object(video_engine, "DatabaseManager", self.factory), \
+                patch.object(video_engine, "CLIPS_RAW_DIR", self.root / "CLIPS_RAW_DIR"), \
+                patch.object(video_engine.subprocess, "run"), \
+                patch.object(video_engine.AIManager, "score_clip", return_value=8.7) as score:
+            clip = video_engine.VideoEngine().create_manual_clip(
+                "video.mp4", "vod", "Teste", 0, 25, channel_id=1,
+            )
+        score.assert_called_once_with(Path(clip["file_path"]), 25)
+        with self.factory() as connection:
+            row = connection.execute("SELECT viral_score, created_at FROM clips WHERE id = ?", (clip["id"],)).fetchone()
+        self.assertEqual(row["viral_score"], 8.7)
+        self.assertEqual(row["created_at"], clip["created_at"])
+
+    def test_clip_lists_are_newest_first_with_id_tie_break(self) -> None:
+        with self.factory() as connection:
+            connection.executemany(
+                "INSERT INTO clips (id, source_type, created_at, viral_score) VALUES (?, 'live', ?, ?)",
+                [(1, "2026-11-29 23:59:00", 2.4), (2, "2026-11-30 00:14:00", 8.7),
+                 (3, "2026-11-30 00:14:00", 5.2)],
+            )
+        app = Flask(__name__)
+        app.register_blueprint(clips_routes.clips_bp)
+        app.register_blueprint(studio_routes.studio_bp)
+        status = {"clips": [{"id": 1}, {"id": 2}, {"id": 3}],
+                  "active_streams": [{"clips": [{"id": 1}, {"id": 3}, {"id": 2}]}]}
+        with patch.object(clips_routes, "DatabaseManager", self.factory), \
+                patch.object(studio_routes, "DatabaseManager", self.factory), \
+                patch.object(studio_routes._live_engine, "status", return_value=status):
+            client = app.test_client()
+            library = client.get("/api/clips").json["data"]["clips"]
+            watched = client.get("/api/studio/live-watch/status").json["data"]
+        self.assertEqual([clip["id"] for clip in library], [3, 2, 1])
+        self.assertEqual([clip["id"] for clip in watched["clips"]], [3, 2, 1])
+        self.assertEqual([clip["id"] for clip in watched["active_streams"][0]["clips"]], [3, 2, 1])
+        self.assertEqual(library[1]["viral_score"], 8.7)
+        self.assertEqual(library[1]["created_at"], "2026-11-30 00:14:00")
 
     def test_clip_payload_matches_status_and_manual_routes(self) -> None:
         with self.factory() as connection:

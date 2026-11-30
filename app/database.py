@@ -78,7 +78,8 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'captured'
                     CHECK (status IN ('captured', 'edited', 'published')),
                 hashtags_json TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                viral_score REAL NOT NULL DEFAULT 0.0 CHECK (viral_score BETWEEN 0.0 AND 10.0),
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
             );
 
             CREATE TABLE IF NOT EXISTS app_settings (
@@ -126,6 +127,20 @@ def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:
     if "thumbnail_is_edited" not in columns:
         connection.execute("ALTER TABLE clips ADD COLUMN thumbnail_is_edited INTEGER NOT NULL DEFAULT 0")
         connection.execute("UPDATE clips SET thumbnail_is_edited = 1 WHERE thumbnail_path IS NOT NULL")
+    if "created_at" not in columns:
+        connection.execute("ALTER TABLE clips ADD COLUMN created_at TEXT")
+    if "viral_score" not in columns:
+        connection.execute("ALTER TABLE clips ADD COLUMN viral_score REAL NOT NULL DEFAULT 0.0")
+    connection.execute(
+        "UPDATE clips SET created_at = datetime('now', 'localtime') WHERE created_at IS NULL OR created_at = ''"
+    )
+    connection.execute(
+        """UPDATE clips SET viral_score = CASE
+               WHEN typeof(viral_score) NOT IN ('integer', 'real') THEN 0.0
+               ELSE round(max(0.0, min(10.0, viral_score)), 1) END
+           WHERE viral_score IS NULL OR typeof(viral_score) NOT IN ('integer', 'real')
+              OR viral_score < 0 OR viral_score > 10 OR viral_score != round(viral_score, 1)"""
+    )
 
 
 def _migrate_channel_crops(connection: sqlite3.Connection) -> None:

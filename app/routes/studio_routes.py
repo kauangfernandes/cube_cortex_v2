@@ -42,7 +42,8 @@ def live_watch_status() -> tuple[Response, int]:
                 rows = _clip_rows(connection, f"WHERE c.id IN ({placeholders})", tuple(ids))
             clips = {int(row["id"]): _serialize_clip(row) for row in rows}
         for entry in entries:
-            entry["clips"] = [clips[clip["id"]] for clip in entry["clips"] if clip["id"] in clips]
+            entry_ids = {int(clip["id"]) for clip in entry["clips"]}
+            entry["clips"] = [clip for clip_id, clip in clips.items() if clip_id in entry_ids]
         return jsonify({"status": "ok", "data": data}), 200
     except (sqlite3.Error, ValueError, TypeError) as exc:
         return _error(f"Não foi possível consultar os clipes da vigilância: {exc}", 500, "clip_status_error")

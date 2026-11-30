@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import math
 import re
 import statistics
 import subprocess
@@ -195,6 +196,11 @@ class AIManager:
                     "end": round(end, 2),
                     "score": round(min(score, 1.0), 3),
                     "reason": ", ".join(reasons),
+                    "audio_score": max(overlapping_peaks, default=0.0),
+                    "viral_score": self.calculate_viral_score(
+                        text, end - start, max(overlapping_peaks, default=0.0),
+                        scene_change=self._overlaps(start, end, scene_changes),
+                    ),
                 }
             )
 
@@ -215,6 +221,8 @@ class AIManager:
                         "end": round(end, 2),
                         "score": round(score, 3),
                         "reason": "pico de áudio",
+                        "audio_score": score,
+                        "viral_score": self.calculate_viral_score(audio_score=score),
                     }
                 )
 
@@ -226,6 +234,8 @@ class AIManager:
                         "end": round(end, 2),
                         "score": 0.72,
                         "reason": "mudança de cena",
+                        "audio_score": 0.0,
+                        "viral_score": self.calculate_viral_score(scene_change=True),
                     }
                 )
 
@@ -237,6 +247,8 @@ class AIManager:
 
     def generate_clip_metadata(
         self, transcript: str, channel_name: str, platform: str, reason: str,
+        *, duration: float = 0.0, audio_score: float = 0.0,
+        chat_score: float = 0.0, scene_change: bool = False,
     ) -> dict[str, Any]:
         """Prepara metadados locais a partir da fala e dos sinais detectados."""
         speech = " ".join(transcript.split())
@@ -265,7 +277,58 @@ class AIManager:
             "description": description,
             "ai_summary": summary,
             "hashtags": [*tags["niche_tags"], *tags["viral_tags"], *tags["platform_specific_tags"]],
+            "viral_score": self.calculate_viral_score(
+                speech, duration, audio_score, chat_score, scene_change,
+            ),
         }
+
+    @staticmethod
+    def calculate_viral_score(
+        transcript: str = "", duration: float = 0.0, audio_score: float = 0.0,
+        chat_score: float = 0.0, scene_change: bool = False,
+    ) -> float:
+        """Estima interesse a partir dos sinais observados, sem prever alcance real."""
+        def normalized(value: float) -> float:
+            return max(0.0, min(1.0, value)) if math.isfinite(value) else 0.0
+
+        words = re.findall(r"\b[\wÀ-ÿ]+\b", transcript.lower())
+        density = min(len(words) / max(duration, 1.0) / 3.0, 1.0)
+        impact_terms = {
+            "absurdo", "incrível", "inacreditável", "insano", "impossível", "surpresa",
+            "vitória", "venceu", "vencer", "ganhou", "ganhei", "clutch", "gg", "wtf",
+            "nossa", "caramba", "chocante", "histórico", "melhor", "gol",
+        }
+        impact = min(sum(word in impact_terms for word in words) / 2.0, 1.0)
+        emotion = min(transcript.count("!") / 2.0 + sum(
+            word.isupper() and len(word) > 2 for word in transcript.split()
+        ) / 3.0, 1.0)
+        score = (4.0 * normalized(audio_score) + 2.0 * density + emotion
+                 + 1.5 * impact + 1.5 * normalized(chat_score)
+                 + (1.0 if scene_change else 0.0))
+        return round(min(10.0, score), 1)
+
+    @staticmethod
+    def chat_peak_score(spikes: list[dict], start: float, end: float) -> float:
+        return max((float(spike["score"]) for spike in spikes
+                    if float(spike["start"]) < end and float(spike["end"]) > start),
+                   default=0.0)
+
+    def score_clip(self, media_path: Path, duration: float, chat_score: float = 0.0) -> float:
+        """Pontua um corte manual com os sinais disponíveis no arquivo."""
+        peaks, _ = self._detect_audio_peaks(media_path)
+        audio_score = max((peak[2] for peak in peaks), default=0.0)
+        speech = ""
+        scene_change = False
+        if self.is_enabled():
+            transcript: list[dict[str, float | str]] = []
+            try:
+                highlights = self.analyze_highlights(media_path, transcript=transcript)
+                speech = " ".join(str(item["text"]) for item in transcript
+                                  if float(item["end"]) > float(item["start"]))
+                scene_change = any("mudança de cena" in str(item["reason"]) for item in highlights)
+            except (OSError, RuntimeError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
+                logger.warning("Análise de fala e cena indisponível para o corte manual: %s", exc)
+        return self.calculate_viral_score(speech, duration, audio_score, chat_score, scene_change)
 
     def _get_active_profile(self) -> str:
         with DatabaseManager() as connection:
@@ -338,7 +401,7 @@ class AIManager:
         audio_streams = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
              "stream=index", "-of", "csv=p=0", str(media_path)],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, timeout=120,
         )
         if not audio_streams.stdout.strip():
             return [], False
@@ -349,7 +412,7 @@ class AIManager:
              "aresample=16000,asetpts=PTS-STARTPTS,asetnsamples=n=16000:p=0,"
              "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-",
              "-f", "null", "-"],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, timeout=120,
         )
         prefix = "lavfi.astats.Overall.RMS_level="
         rms_values = [
