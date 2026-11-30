@@ -1,5 +1,16 @@
 # Estúdio de thumbnails
 
+Se `app/static/vendor/polotno/index.html` estiver disponível, o modal usa o
+Polotno Studio; caso contrário, usa o Konva Studio local descrito abaixo.
+Erros de carregamento do build não acionam o fallback automaticamente.
+O build do Polotno deve usar a base `/static/vendor/polotno/` e implementar
+as mensagens `POLOTNO_READY`, `LOAD_CLIP_IMAGE`, `REQUEST_EXPORT_PNG` e
+`POLOTNO_EXPORT_RESULT`. O bundle é instalado localmente e não é versionado.
+Em modo com frame, confirme que a imagem apareceu antes de editar ou salvar.
+O build pode depender de uma chave válida do Polotno e de serviços externos
+para bibliotecas como fotos e templates; essas funções exigem configuração
+e acesso de rede próprios do build.
+
 Nos detalhes do clipe, escolha **Editar Thumbnail (com Frame)** para começar
 com o frame atual ou **Criar Capa em Branco** para começar sem imagem.
 Expanda o modal para usar o estúdio em tela cheia.

@@ -1,6 +1,7 @@
 import { mountOfficialEditor } from "./official_editor_modal.js";
 
 const PRESET_PREFIX = "cube-konva-preset:";
+const POLOTNO_URL = "/static/vendor/polotno/index.html";
 const SIZES = {
     vertical: { width: 540, height: 960 },
     horizontal: { width: 640, height: 360 },
@@ -42,6 +43,214 @@ async function loadKonva() {
     return globalThis.Konva;
 }
 
+function openPolotno(payload, adapter) {
+    const container = document.createElement("div");
+    container.className = "polotno-embedded";
+    const iframe = document.createElement("iframe");
+    iframe.title = "Polotno Studio";
+    const status = document.createElement("p");
+    status.className = "polotno-embedded-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    status.textContent = "Carregando Polotno Studio…";
+    container.append(iframe, status);
+    const controller = new AbortController();
+    const saveButton = document.querySelector("#official-editor-modal [data-editor-save]");
+    let closed = false;
+    let readyDocument = null;
+    let exportDocument = null;
+    let exportTimer = null;
+    let readyTimer = null;
+    let busy = false;
+    let uploading = false;
+    let exportTimedOut = false;
+    let reloadDuringUpload = false;
+
+    function setStatus(message) {
+        if (closed) return;
+        status.hidden = !message;
+        status.textContent = message;
+    }
+
+    function currentDocument() {
+        try {
+            const frameWindow = iframe.contentWindow;
+            if (!frameWindow || frameWindow.location.origin !== location.origin
+                || frameWindow.location.pathname !== POLOTNO_URL) return null;
+            return frameWindow.document;
+        } catch (error) {
+            if (error.name === "SecurityError") return null;
+            throw error;
+        }
+    }
+
+    function close() {
+        if (closed) return;
+        if (uploading) {
+            setStatus("Aguarde o salvamento da capa antes de fechar.");
+            return;
+        }
+        closed = true;
+        controller.abort();
+        clearTimeout(readyTimer);
+        clearTimeout(exportTimer);
+        window.removeEventListener("message", onMessage);
+        document.removeEventListener("keydown", onKeyDown);
+        saveButton.disabled = false;
+        unmount();
+        if (adapter.closeEditor === close) adapter.closeEditor = null;
+    }
+
+    function onKeyDown(event) {
+        if (event.key === "Escape") close();
+    }
+
+    async function initialize(frameDocument, reloadedDuringExport = false) {
+        try {
+            if (!payload.blank) {
+                let imageUrl = payload.imageUrl;
+                if (!imageUrl && payload.mediaUrl) {
+                    setStatus("Extraindo frame do clipe…");
+                    const data = await requestJson(`/api/editor/frames/${encodeURIComponent(payload.clipId)}`, {
+                        signal: controller.signal,
+                    });
+                    imageUrl = data.frames?.[0]?.data_url;
+                }
+                if (!imageUrl) throw new Error("Não foi possível obter uma imagem ou frame para este clipe.");
+                if (closed || currentDocument() !== frameDocument) return;
+                iframe.contentWindow.postMessage({
+                    type: "LOAD_CLIP_IMAGE", imageUrl, width: 1280, height: 720,
+                }, location.origin);
+            }
+            if (closed || currentDocument() !== frameDocument) return;
+            busy = false;
+            saveButton.disabled = false;
+            setStatus(reloadedDuringExport ? "O editor foi recarregado durante a exportação. Salve novamente." : "");
+        } catch (error) {
+            if (!closed && currentDocument() === frameDocument) {
+                busy = false;
+                saveButton.disabled = true;
+                setStatus(`${error.message || "Não foi possível carregar o frame."} Feche e reabra o editor.`);
+            }
+        }
+    }
+
+    function requestExport() {
+        if (busy) return;
+        if (exportTimedOut) {
+            setStatus("A exportação não respondeu. Feche e reabra o editor antes de tentar novamente.");
+            return;
+        }
+        const frameDocument = currentDocument();
+        if (!frameDocument || frameDocument !== readyDocument) {
+            setStatus("O Polotno ainda não está pronto. Aguarde o carregamento.");
+            return;
+        }
+        busy = true;
+        saveButton.disabled = true;
+        exportDocument = frameDocument;
+        setStatus("Exportando capa em PNG…");
+        exportTimer = setTimeout(() => {
+            exportTimer = null;
+            exportDocument = null;
+            busy = false;
+            exportTimedOut = true;
+            saveButton.disabled = false;
+            setStatus("A exportação não respondeu. Feche e reabra o editor antes de tentar novamente.");
+        }, 60000);
+        iframe.contentWindow.postMessage({ type: "REQUEST_EXPORT_PNG" }, location.origin);
+    }
+
+    async function saveExport(dataUrl, frameDocument) {
+        try {
+            if (typeof dataUrl !== "string" || !/^data:image\/png;base64,/i.test(dataUrl)) {
+                throw new Error("O Polotno retornou uma imagem PNG inválida.");
+            }
+            const response = await fetch(dataUrl, { signal: controller.signal });
+            if (!response.ok) throw new Error("Não foi possível ler a imagem exportada.");
+            const blob = await response.blob();
+            const signature = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+            if (signature.length !== 8 || ![137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => signature[index] === byte)) {
+                throw new Error("O Polotno retornou uma imagem PNG inválida.");
+            }
+            if (closed) return;
+            if (currentDocument() !== frameDocument) throw new Error("O editor foi recarregado durante a exportação. Salve novamente.");
+            uploading = true;
+            setStatus("Salvando capa no clipe…");
+            const form = new FormData();
+            form.append("thumbnail", blob, `thumbnail_${payload.clipId}.png`);
+            const saved = await requestJson(`/api/clips/${encodeURIComponent(payload.clipId)}/save-edited`, {
+                method: "POST", body: form, signal: controller.signal,
+            });
+            if (closed) return;
+            payload.onSaved?.(saved);
+            setStatus(reloadDuringUpload
+                ? "Capa salva, mas o editor foi recarregado. Feche e reabra para continuar."
+                : "Capa salva no clipe.");
+        } catch (error) {
+            if (!closed && exportDocument === frameDocument) setStatus(error.message || "Não foi possível salvar a capa.");
+        } finally {
+            uploading = false;
+            if (exportDocument === frameDocument) {
+                busy = false;
+                exportDocument = null;
+                if (!closed) saveButton.disabled = reloadDuringUpload;
+            }
+        }
+    }
+
+    function onMessage(event) {
+        if (closed || event.origin !== location.origin || event.source !== iframe.contentWindow
+            || !event.data || typeof event.data !== "object") return;
+        const frameDocument = currentDocument();
+        if (!frameDocument) return;
+        if (event.data.type === "POLOTNO_READY" && frameDocument !== readyDocument) {
+            if (uploading) {
+                reloadDuringUpload = true;
+                setStatus("O editor foi recarregado. Aguarde o salvamento em andamento.");
+                return;
+            }
+            const reloadedDuringExport = Boolean(exportDocument);
+            clearTimeout(readyTimer);
+            clearTimeout(exportTimer);
+            exportDocument = null;
+            exportTimedOut = false;
+            readyDocument = frameDocument;
+            busy = true;
+            saveButton.disabled = true;
+            void initialize(frameDocument, reloadedDuringExport);
+        } else if (event.data.type === "POLOTNO_EXPORT_RESULT" && busy && exportTimer
+            && frameDocument === readyDocument && frameDocument === exportDocument) {
+            clearTimeout(exportTimer);
+            exportTimer = null;
+            void saveExport(event.data.dataUrl, frameDocument);
+        }
+    }
+
+    const unmount = mountOfficialEditor(container, {
+        name: "Polotno Studio", title: payload.title, onSave: requestExport, onClose: close,
+    });
+    adapter.closeEditor = close;
+    saveButton.disabled = true;
+    window.addEventListener("message", onMessage);
+    document.addEventListener("keydown", onKeyDown);
+    iframe.addEventListener("load", () => {
+        if (closed || !readyDocument || currentDocument() === readyDocument) return;
+        if (uploading) {
+            reloadDuringUpload = true;
+            setStatus("O editor foi recarregado. Aguarde o salvamento em andamento.");
+        } else {
+            saveButton.disabled = true;
+            setStatus("O Polotno foi recarregado. Aguarde ou reabra o editor.");
+        }
+    });
+    readyTimer = setTimeout(() => {
+        setStatus("O Polotno não sinalizou que está pronto. Verifique o build e reabra o editor.");
+    }, 30000);
+    iframe.src = POLOTNO_URL;
+    return container;
+}
+
 export class KonvaAdapter {
     constructor() {
         this.closeEditor = null;
@@ -65,6 +274,17 @@ export class KonvaAdapter {
 
     async open(payload) {
         if (!payload?.clipId) throw new TypeError("O editor precisa do ID do clipe.");
+        const build = await fetch(POLOTNO_URL, { method: "HEAD", cache: "no-store" });
+        if (build.ok) {
+            if (!build.headers.get("content-type")?.includes("text/html")) {
+                throw new Error("O build local do Polotno não contém um HTML válido.");
+            }
+            this.fechar();
+            return openPolotno(payload, this);
+        }
+        if (build.status !== 404) {
+            throw new Error(`Não foi possível verificar o build do Polotno (${build.status}).`);
+        }
         const Konva = await loadKonva();
         this.fechar();
 

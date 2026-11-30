@@ -7,6 +7,7 @@ __pycache__/
 app/static/vendor/konva-src/
 app/static/vendor/openreel-src/
 app/static/vendor/openreel/
+app/static/vendor/polotno/
 
 .env
 .env.*

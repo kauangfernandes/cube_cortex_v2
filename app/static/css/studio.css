@@ -2436,19 +2436,22 @@ button.toast-main {
     min-height: 0;
 }
 
-.openreel-embedded {
+.openreel-embedded,
+.polotno-embedded {
     position: relative;
     width: 100%;
     height: 100%;
 }
 
-.openreel-embedded iframe {
+.openreel-embedded iframe,
+.polotno-embedded iframe {
     width: 100%;
     height: 100%;
     border: 0;
 }
 
-.openreel-embedded-status {
+.openreel-embedded-status,
+.polotno-embedded-status {
     position: absolute;
     right: 12px;
     bottom: 12px;
