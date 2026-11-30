@@ -105,6 +105,14 @@ class LiveWatchTests(unittest.TestCase):
                 row = connection.execute("SELECT thumbnail_path, status FROM clips WHERE id = 7").fetchone()
             self.assertTrue(Path(row["thumbnail_path"]).is_file())
             self.assertEqual(row["status"], "edited")
+            png_upload = client.post("/api/clips/7/save-edited", data={
+                "thumbnail": (io.BytesIO(b"png test"), "thumbnail.png")})
+            self.assertEqual(png_upload.status_code, 200)
+            self.assertTrue(png_upload.json["data"]["media_url"].endswith(".png"))
+            with self.factory() as connection:
+                row = connection.execute("SELECT thumbnail_path, thumbnail_is_edited FROM clips WHERE id = 7").fetchone()
+            self.assertEqual(Path(row["thumbnail_path"]).suffix, ".png")
+            self.assertEqual(row["thumbnail_is_edited"], 1)
             hashtag = client.post("/api/ferramentas/hashtags", json={
                 "ferramenta": "thumbnail_imagem", "platform": "YT", "title": "Jogada incrível"})
             self.assertEqual(hashtag.status_code, 200)

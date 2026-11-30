@@ -1026,12 +1026,14 @@ function renderClipDetails(clip) {
                 const imageUrl = blank ? null : clip.file_url
                     ? await captureVideoFrame(player?.getAttribute("src") || clip.file_url, player)
                     : clip.thumbnail_url;
+                player?.pause();
                 closeClipDetails();
                 await editorRegistry.open(blank ? "konva" : "image", {
                     clipId: clip.id,
                     imageUrl,
                     blank,
-                    mediaUrl: clip.file_url,
+                    mediaUrl: player?.getAttribute("src") || clip.file_url,
+                    currentTime: player?.currentTime,
                     channelId: clip.channel_id,
                     title: clip.title,
                     platform: clip.platform,

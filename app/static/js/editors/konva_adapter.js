@@ -2,9 +2,9 @@ import { mountOfficialEditor } from "./official_editor_modal.js";
 
 const PRESET_PREFIX = "cube-konva-preset:";
 const SIZES = {
-    vertical: { width: 360, height: 640 },
+    vertical: { width: 540, height: 960 },
     horizontal: { width: 640, height: 360 },
-    square: { width: 360, height: 360 },
+    square: { width: 540, height: 540 },
 };
 
 async function requestJson(url, options = {}) {
@@ -88,7 +88,7 @@ export class KonvaAdapter {
                         <label class="konva-toolbar-label">Tamanho
                             <select data-ratio aria-label="Tamanho da capa">
                                 <option value="vertical">1080×1920 Shorts / Reels</option>
-                                <option value="horizontal">1920×1080 YouTube</option>
+                                <option value="horizontal">1280×720 YouTube</option>
                                 <option value="square">1080×1080 Square</option>
                             </select>
                         </label>
@@ -100,19 +100,19 @@ export class KonvaAdapter {
                     <nav class="konva-sidebar" aria-label="Ferramentas da capa">
                         <button type="button" data-tab="templates" class="is-active" aria-pressed="true"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Templates</span></button>
                         <button type="button" data-tab="text" aria-pressed="false"><i class="fa-solid fa-font" aria-hidden="true"></i><span>Texto</span></button>
-                        <button type="button" data-tab="photos" aria-pressed="false"><i class="fa-regular fa-image" aria-hidden="true"></i><span>Fotos</span></button>
+                        <button type="button" data-tab="photos" aria-pressed="false"><i class="fa-regular fa-image" aria-hidden="true"></i><span>Mídia</span></button>
                         <button type="button" data-tab="elements" aria-pressed="false"><i class="fa-solid fa-shapes" aria-hidden="true"></i><span>Elementos</span></button>
                         <button type="button" data-tab="draw" aria-pressed="false"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>Desenhar</span></button>
-                        <button type="button" data-tab="upload" aria-pressed="false"><i class="fa-solid fa-upload" aria-hidden="true"></i><span>Upload</span></button>
                         <button type="button" data-tab="background" aria-pressed="false"><i class="fa-solid fa-fill-drip" aria-hidden="true"></i><span>Fundo</span></button>
-                        <button type="button" data-tab="layers" aria-pressed="false"><i class="fa-solid fa-layer-group" aria-hidden="true"></i><span>Camadas</span></button>
                     </nav>
                     <aside class="konva-controls">
                         <section data-panel="templates">
                             <h3>Templates</h3><p class="muted-copy">Reutilize o layout deste canal.</p>
-                            <button class="secondary-button full-width" type="button" data-template="reaction">Template Reação</button>
-                            <button class="secondary-button full-width" type="button" data-template="victory">Template Vitória</button>
-                            <button class="secondary-button full-width" type="button" data-template="news">Template Notícia</button>
+                            <button class="secondary-button full-width" type="button" data-template="highlight">🔥 Highlight Épico</button>
+                            <button class="secondary-button full-width" type="button" data-template="reaction">😱 Reação / Choque</button>
+                            <button class="secondary-button full-width" type="button" data-template="impact">⚡ Título Impacto</button>
+                            <button class="secondary-button full-width" type="button" data-template="shorts">▶ Shorts Vertical 9:16</button>
+                            <button class="secondary-button full-width" type="button" data-template="live">🔴 Live Ao Vivo</button>
                             <button class="secondary-button full-width" type="button" data-save-preset>Salvar Preset (JSON)</button>
                             <button class="secondary-button full-width" type="button" data-load-preset>Carregar Preset</button>
                             <label class="field-label">Plataforma para hashtags
@@ -123,22 +123,23 @@ export class KonvaAdapter {
                         </section>
                         <section data-panel="text" hidden>
                             <h3>Texto</h3><p class="muted-copy">Dê dois cliques no texto para editar.</p>
-                            <button class="secondary-button full-width" type="button" data-add-text>+ Texto viral</button>
+                            <button class="secondary-button full-width" type="button" data-text-preset="title">+ Título gigante</button>
+                            <button class="secondary-button full-width" type="button" data-text-preset="subtitle">+ Subtítulo</button>
+                            <button class="secondary-button full-width" type="button" data-text-preset="gamer">+ Amarelo gamer</button>
+                            <button class="secondary-button full-width" type="button" data-text-preset="neon">+ Neon Kraus Verse</button>
                         </section>
                         <section data-panel="photos" hidden>
                             <h3>Fotos / Frame do vídeo</h3>
+                            <label class="field-label">Imagem local<input data-upload type="file" accept="image/png,image/jpeg,image/webp"></label>
+                            <video data-video controls preload="metadata" playsinline></video>
+                            <button class="secondary-button full-width" type="button" data-capture>Capturar Frame Atual do Vídeo</button>
                             <button class="secondary-button full-width" type="button" data-frames>Capturar outro frame</button>
                             <div class="konva-frames" data-frame-list aria-label="Frames do corte"></div>
-                            <h4>Filtros do fundo</h4>
-                            <label class="field-label">Brilho<input data-filter="brightness" type="range" min="-1" max="1" value="0" step="0.05"></label>
-                            <label class="field-label">Contraste<input data-filter="contrast" type="range" min="-100" max="100" value="0" step="1"></label>
-                            <label class="field-label">Saturação<input data-filter="saturation" type="range" min="-2" max="2" value="0" step="0.05"></label>
-                            <label class="field-label">Desfoque<input data-filter="blur" type="range" min="0" max="20" value="0" step="1"></label>
                         </section>
                         <section data-panel="elements" hidden>
                             <h3>Elementos</h3>
-                            <div class="konva-control-group"><button class="secondary-button" type="button" data-add-arrow>+ Seta</button><button class="secondary-button" type="button" data-add-circle>+ Círculo</button></div>
-                            <label class="field-label">Selo<select data-badge><option>AO VIVO</option><option>CLIPADO</option><option>INSANO</option><option>NOVO</option></select></label>
+                            <div class="konva-control-group"><button class="secondary-button" type="button" data-add-shape="rect">+ Retângulo</button><button class="secondary-button" type="button" data-add-shape="star">+ Estrela</button><button class="secondary-button" type="button" data-add-shape="line">+ Linha</button><button class="secondary-button" type="button" data-add-arrow>+ Seta</button><button class="secondary-button" type="button" data-add-circle>+ Círculo</button></div>
+                            <label class="field-label">Selo<select data-badge><option>AO VIVO</option><option>CLIPADO</option><option>INSANO</option><option>NOVO</option><option>TOP 1</option><option>10/10</option></select></label>
                             <button class="secondary-button full-width" type="button" data-add-badge>+ Selo / Badge</button>
                             <label class="field-label">Reação<select data-emoji><option>😱</option><option>🔥</option><option>💀</option><option>😂</option><option>🚨</option></select></label>
                             <button class="secondary-button full-width" type="button" data-add-emoji>+ Emoji / Reação</button>
@@ -149,29 +150,46 @@ export class KonvaAdapter {
                             <label class="field-label">Espessura<input data-draw-width type="range" min="2" max="30" value="6"></label>
                             <button class="secondary-button full-width" type="button" data-draw-toggle aria-pressed="false">Ativar pincel</button>
                         </section>
-                        <section data-panel="upload" hidden>
-                            <h3>Upload</h3><label class="field-label">Imagem local<input data-upload type="file" accept="image/*"></label>
-                        </section>
                         <section data-panel="background" hidden>
                             <h3>Fundo</h3>
                             <label class="field-label">Cor sólida<input data-background-color type="color" value="#10141d"></label>
                             <button class="secondary-button full-width" type="button" data-solid>Aplicar cor sólida</button>
                             <button class="secondary-button full-width" type="button" data-gradient>Gradiente ciano / roxo</button>
+                            <button class="secondary-button full-width" type="button" data-gradient-warm>Gradiente fogo</button>
+                            <button class="secondary-button full-width" type="button" data-dark>Dark studio</button>
+                            <button class="secondary-button full-width" type="button" data-blur-background>Desfocar imagem de fundo</button>
                             <button class="secondary-button full-width" type="button" data-remove-photo>Remover imagem de fundo</button>
-                        </section>
-                        <section data-panel="layers" hidden>
-                            <h3>Camadas</h3><div class="konva-layer-list" data-layer-list></div>
-                            <button class="secondary-button full-width" type="button" data-delete>Excluir seleção</button>
                         </section>
                     </aside>
                     <div class="konva-preview" data-preview>
                         <div class="konva-stage-frame" data-stage-frame><div class="konva-stage-mount" data-stage></div><div class="konva-guide konva-guide-vertical" data-guide-x hidden></div><div class="konva-guide konva-guide-horizontal" data-guide-y hidden></div></div>
                     </div>
+                    <aside class="konva-properties">
+                        <h3>Propriedades</h3><p class="muted-copy" data-property-empty>Selecione um elemento.</p>
+                        <div data-text-properties hidden>
+                            <label class="field-label">Fonte<select data-text-property="fontFamily"><option>Arial</option><option>Impact</option><option>Georgia</option><option>Verdana</option><option>Trebuchet MS</option></select></label>
+                            <label class="field-label">Tamanho<input data-text-property="fontSize" type="number" min="1" max="500"></label>
+                            <label class="field-label">Cor<input data-text-property="fill" type="color"></label>
+                            <label class="field-label">Cor da borda<input data-text-property="stroke" type="color"></label>
+                            <label class="field-label">Espessura da borda<input data-text-property="strokeWidth" type="number" min="0" max="50"></label>
+                            <label class="field-label">Sombra<input data-text-property="shadowBlur" type="range" min="0" max="50"></label>
+                            <label class="field-label">Alinhamento<select data-text-property="align"><option value="left">Esquerda</option><option value="center">Centro</option><option value="right">Direita</option></select></label>
+                        </div>
+                        <div data-image-properties hidden>
+                            <label class="field-label">Brilho<input data-filter="brightness" type="range" min="-1" max="1" value="0" step="0.05"></label>
+                            <label class="field-label">Contraste<input data-filter="contrast" type="range" min="-100" max="100" value="0" step="1"></label>
+                            <label class="field-label">Saturação<input data-filter="saturation" type="range" min="-2" max="2" value="0" step="0.05"></label>
+                            <label class="field-label">Desfoque<input data-filter="blur" type="range" min="0" max="20" value="0" step="1"></label>
+                            <label class="field-label">Opacidade<input data-opacity type="range" min="0" max="1" value="1" step="0.05"></label>
+                        </div>
+                        <h3>Camadas</h3><div class="konva-layer-list" data-layer-list></div>
+                        <button class="secondary-button full-width" type="button" data-delete>Excluir seleção</button>
+                    </aside>
                 </div>
                 <footer class="konva-footer">
                     <p class="editor-status" data-status role="status" aria-live="polite">Capa pronta para edição.</p>
                     <button class="secondary-button" type="button" data-download>Baixar PNG</button>
-                    <div class="konva-zoom"><button type="button" data-zoom-out aria-label="Diminuir zoom">−</button><output data-zoom-value>100%</output><button type="button" data-zoom-in aria-label="Aumentar zoom">+</button></div>
+                    <div class="konva-zoom"><button type="button" data-zoom-out aria-label="Diminuir zoom">−</button><output data-zoom-value>100%</output><button type="button" data-zoom-in aria-label="Aumentar zoom">+</button><button class="konva-fit" type="button" data-fit>Ajustar à tela</button></div>
                 </footer>
             </section>`;
         const find = (selector) => overlay.querySelector(selector);
@@ -196,6 +214,9 @@ export class KonvaAdapter {
         let drawing = false;
         let activeLine = null;
         let drawLayer = null;
+        const images = new Map();
+        let nextImageId = 0;
+        let textEditor = null;
         const history = [];
         let historyIndex = -1;
         let stage = new Konva.Stage({ container: mount, ...SIZES.vertical });
@@ -223,21 +244,39 @@ export class KonvaAdapter {
             mount.style.transform = `scale(${scale})`;
         }
 
-        function applyFilters() {
-            if (!currentImage) return;
-            background.clearCache();
-            const values = Object.fromEntries(sliders.map((slider) => [slider.dataset.filter, Number(slider.value)]));
-            background.brightness(values.brightness);
-            background.contrast(values.contrast);
-            background.saturation(values.saturation);
-            background.blurRadius(values.blur);
-            if (values.brightness || values.contrast || values.saturation || values.blur) {
-                background.cache({ pixelRatio: 3 });
-                background.filters([Konva.Filters.Brighten, Konva.Filters.Contrast, Konva.Filters.HSL, Konva.Filters.Blur]);
+        function applyFilters(node) {
+            if (!node?.image()) return;
+            node.clearCache();
+            if (node.brightness() || node.contrast() || node.saturation() || node.blurRadius()) {
+                node.cache({ pixelRatio: 2 });
+                node.filters([Konva.Filters.Brighten, Konva.Filters.Contrast, Konva.Filters.HSL, Konva.Filters.Blur]);
             } else {
-                background.filters([]);
+                node.filters([]);
             }
-            background.getLayer().batchDraw();
+            node.getLayer().batchDraw();
+        }
+
+        function renderProperties() {
+            const node = transformer.nodes()[0];
+            const text = node?.getClassName() === "Text" && !node.hasName("emoji");
+            const image = node?.getClassName() === "Image";
+            find("[data-property-empty]").hidden = Boolean(text || image);
+            find("[data-text-properties]").hidden = !text;
+            find("[data-image-properties]").hidden = !image;
+            if (text) {
+                overlay.querySelectorAll("[data-text-property]").forEach((input) => {
+                    const value = node.getAttr(input.dataset.textProperty);
+                    if (input.type === "color") input.value = /^#[0-9a-f]{6}$/i.test(value || "") ? value : "#000000";
+                    else input.value = value ?? (input.dataset.textProperty === "align" ? "left" : 0);
+                });
+            }
+            if (image) {
+                sliders.forEach((slider) => {
+                    const method = slider.dataset.filter === "blur" ? "blurRadius" : slider.dataset.filter;
+                    slider.value = node[method]();
+                });
+                find("[data-opacity]").value = node.opacity();
+            }
         }
 
         function fitBackground(visible = true) {
@@ -254,7 +293,7 @@ export class KonvaAdapter {
                 image: currentImage, x: (stage.width() - width) / 2, y: (stage.height() - height) / 2,
                 width, height, scaleX: 1, scaleY: 1, rotation: 0, visible,
             });
-            applyFilters();
+            applyFilters(background);
         }
 
         function bindStage() {
@@ -269,23 +308,51 @@ export class KonvaAdapter {
                 if (drawing) return;
                 let selected = event.target;
                 while (selected && selected !== stage && !selected.hasName("editable")) selected = selected.getParent();
-                transformer.nodes(selected && selected !== stage ? [selected] : []);
+                transformer.nodes(selected && selected !== stage && !selected.getAttr("locked") ? [selected] : []);
                 itemLayer.batchDraw();
                 renderLayers();
+                renderProperties();
             });
             stage.on("dblclick dbltap", (event) => {
                 const node = event.target;
-                if (node.getClassName() !== "Text" || !node.hasName("viral-text")) return;
-                const value = window.prompt("Editar texto:", node.text());
-                if (value !== null && value.trim() && value.trim() !== node.text()) {
-                    node.text(value.trim());
-                    recordHistory();
-                }
-                itemLayer.batchDraw();
+                if (node.getClassName() !== "Text" || !node.hasName("viral-text") || node.getAttr("locked")) return;
+                if (textEditor) return;
+                const bounds = node.getClientRect({ relativeTo: stage, skipShadow: true });
+                const scale = frame.clientWidth / stage.width();
+                const input = document.createElement("textarea");
+                textEditor = input;
+                input.className = "konva-inline-editor";
+                input.value = node.text();
+                Object.assign(input.style, {
+                    left: `${bounds.x * scale}px`, top: `${bounds.y * scale}px`,
+                    width: `${Math.max(100, bounds.width * scale)}px`,
+                    height: `${Math.max(40, bounds.height * scale)}px`,
+                    fontSize: `${node.fontSize() * scale}px`, fontFamily: node.fontFamily(),
+                });
+                frame.append(input);
+                node.hide();
+                transformer.hide();
+                input.focus();
+                input.select();
+                let cancelled = false;
+                input.addEventListener("keydown", (e) => {
+                    e.stopPropagation();
+                    if (e.key === "Escape") { cancelled = true; input.blur(); }
+                    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); input.blur(); }
+                });
+                input.addEventListener("blur", () => {
+                    if (!cancelled) node.text(input.value);
+                    node.show();
+                    transformer.show();
+                    input.remove();
+                    textEditor = null;
+                    stage.batchDraw();
+                    if (!cancelled) recordHistory();
+                }, { once: true });
             });
             stage.on("dragmove", (event) => {
                 const node = event.target;
-                if (!node.hasName("editable")) return;
+                if (!node.hasName("editable") || node.getAttr("locked")) return;
                 const bounds = node.getClientRect({ relativeTo: stage });
                 const dx = stage.width() / 2 - (bounds.x + bounds.width / 2);
                 const dy = stage.height() / 2 - (bounds.y + bounds.height / 2);
@@ -391,10 +458,14 @@ export class KonvaAdapter {
             bindStage();
             updateDrawingOverlay();
             background.image(currentImage);
-            if (currentImage) applyFilters();
+            stage.find("Image").forEach((node) => {
+                if (node !== background) node.image(images.get(node.getAttr("imageId")) || null);
+                if (node.image()) applyFilters(node);
+            });
             fitPreview();
             stage.batchDraw();
             renderLayers();
+            renderProperties();
         }
 
         function renderLayers() {
@@ -416,17 +487,18 @@ export class KonvaAdapter {
                 const name = document.createElement("button");
                 name.type = "button";
                 name.className = "konva-layer-name";
-                name.textContent = node === background ? "Imagem de fundo"
-                    : node.hasName("viral-text") ? node.text()
-                    : node.hasName("template") ? "Template"
-                    : node.hasName("badge") ? "Selo"
-                    : node.hasName("emoji") ? "Emoji"
-                    : node.hasName("drawing") ? "Desenho"
-                    : node.getClassName() === "Arrow" ? "Seta" : "Círculo";
+                name.textContent = node === background ? "▧ Imagem de fundo"
+                    : node.hasName("emoji") ? `☺ ${node.text()}`
+                    : node.hasName("viral-text") ? `T ${node.text()}`
+                    : node.hasName("template") ? "▰ Fundo do template"
+                    : node.hasName("badge") ? "◆ Selo"
+                    : node.hasName("drawing") ? "✎ Desenho"
+                    : ({ Image: "▧ Imagem", Arrow: "➜ Seta", Circle: "● Círculo", Rect: "■ Retângulo", Star: "★ Estrela", Line: "╱ Linha" }[node.getClassName()] || "Elemento");
                 name.addEventListener("click", () => {
-                    transformer.nodes(node.visible() ? [node] : []);
+                    transformer.nodes(node.visible() && !node.getAttr("locked") ? [node] : []);
                     itemLayer.batchDraw();
                     renderLayers();
+                    renderProperties();
                 });
                 row.append(name);
                 const action = (label, text, callback) => {
@@ -445,6 +517,15 @@ export class KonvaAdapter {
                     node.visible(!node.visible());
                     if (!node.visible() && transformer.nodes().includes(node)) transformer.nodes([]);
                     stage.batchDraw();
+                    renderProperties();
+                    recordHistory();
+                });
+                action(node.getAttr("locked") ? "Desbloquear camada" : "Bloquear camada", node.getAttr("locked") ? "🔒" : "🔓", () => {
+                    const locked = !node.getAttr("locked");
+                    node.setAttr("locked", locked);
+                    node.draggable(!locked);
+                    if (locked && transformer.nodes().includes(node)) transformer.nodes([]);
+                    renderProperties();
                     recordHistory();
                 });
                 action("Excluir camada", "×", () => {
@@ -465,6 +546,11 @@ export class KonvaAdapter {
             imageVersion += 1;
             observer.disconnect();
             document.removeEventListener("keydown", onKeyDown);
+            if (textEditor) { textEditor.remove(); textEditor = null; }
+            const video = find("[data-video]");
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
             stage.destroy();
             unmount();
             if (thisAdapter.closeEditor === close) thisAdapter.closeEditor = null;
@@ -486,6 +572,7 @@ export class KonvaAdapter {
             transformer.nodes([]);
             stage.batchDraw();
             recordHistory();
+            renderProperties();
         }
         function onKeyDown(event) {
             if (event.key === "Escape") close();
@@ -493,6 +580,23 @@ export class KonvaAdapter {
                 && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) {
                 event.preventDefault();
                 find(event.shiftKey ? "[data-redo]" : "[data-undo]").click();
+            }
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y"
+                && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) {
+                event.preventDefault();
+                find("[data-redo]").click();
+            }
+            if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+                && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) {
+                const node = transformer.nodes()[0];
+                if (node && !node.getAttr("locked")) {
+                    event.preventDefault();
+                    const step = event.shiftKey ? 10 : 1;
+                    node.x(node.x() + (event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0));
+                    node.y(node.y() + (event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0));
+                    stage.batchDraw();
+                    recordHistory();
+                }
             }
             if ((event.key === "Delete" || event.key === "Backspace")
                 && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) {
@@ -542,18 +646,57 @@ export class KonvaAdapter {
             const input = event.currentTarget;
             const file = input.files[0];
             if (!file) return;
-            if (!file.type.startsWith("image/")) {
-                setStatus("Selecione um arquivo de imagem válido.", true);
+            if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+                setStatus("Selecione uma imagem PNG, JPG ou WebP.", true);
                 return;
             }
             const url = URL.createObjectURL(file);
             try {
-                await setBackground(url);
+                await addImage(url);
             } catch (error) {
                 setStatus(error.message, true);
             } finally {
                 URL.revokeObjectURL(url);
                 input.value = "";
+            }
+        });
+
+        async function addImage(url) {
+            const image = await loadImage(url);
+            if (closed) return;
+            const imageId = `image-${++nextImageId}`;
+            images.set(imageId, image);
+            const scale = Math.min(stage.width() * 0.8 / image.width, stage.height() * 0.8 / image.height, 1);
+            addItem(new Konva.Image({
+                name: "editable photo", imageId, image,
+                x: (stage.width() - image.width * scale) / 2,
+                y: (stage.height() - image.height * scale) / 2,
+                width: image.width * scale, height: image.height * scale, draggable: true,
+            }));
+            setStatus("Imagem adicionada como camada.");
+        }
+
+        const video = find("[data-video]");
+        if (payload.mediaUrl) {
+            video.crossOrigin = "anonymous";
+            video.src = payload.mediaUrl;
+            video.addEventListener("loadedmetadata", () => {
+                if (Number.isFinite(payload.currentTime)) video.currentTime = Math.min(payload.currentTime, video.duration || 0);
+            }, { once: true });
+        } else {
+            video.hidden = true;
+        }
+        find("[data-capture]").disabled = !payload.mediaUrl;
+        find("[data-capture]").addEventListener("click", async () => {
+            try {
+                if (video.readyState < 2 || !video.videoWidth || video.seeking) throw new Error("Aguarde o vídeo carregar ou concluir a busca antes de capturar o frame.");
+                const canvas = document.createElement("canvas");
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                canvas.getContext("2d").drawImage(video, 0, 0);
+                await addImage(canvas.toDataURL("image/png"));
+            } catch (error) {
+                setStatus(`Não foi possível capturar o frame: ${error.message}`, true);
             }
         });
 
@@ -579,7 +722,7 @@ export class KonvaAdapter {
                     image.alt = "";
                     button.append(image, document.createTextNode(`${imageFrame.time}s`));
                     button.addEventListener("click", () => {
-                        void setBackground(imageFrame.data_url).catch((error) => setStatus(error.message, true));
+                        void addImage(imageFrame.data_url).catch((error) => setStatus(error.message, true));
                     });
                     list.append(button);
                 });
@@ -597,15 +740,40 @@ export class KonvaAdapter {
         find("[data-frames]").disabled = !payload.mediaUrl;
         find("[data-frames]").addEventListener("click", () => void loadFrames());
         sliders.forEach((slider) => {
-            slider.addEventListener("input", applyFilters);
+            slider.addEventListener("input", () => {
+                const node = transformer.nodes()[0];
+                if (!node || node.getClassName() !== "Image") return;
+                const method = slider.dataset.filter === "blur" ? "blurRadius" : slider.dataset.filter;
+                node[method](Number(slider.value));
+                applyFilters(node);
+            });
             slider.addEventListener("change", recordHistory);
+        });
+        find("[data-opacity]").addEventListener("input", (event) => {
+            const node = transformer.nodes()[0];
+            if (node?.getClassName() !== "Image") return;
+            node.opacity(Number(event.currentTarget.value));
+            stage.batchDraw();
+        });
+        find("[data-opacity]").addEventListener("change", recordHistory);
+        overlay.querySelectorAll("[data-text-property]").forEach((input) => {
+            input.addEventListener("input", () => {
+                const node = transformer.nodes()[0];
+                if (node?.getClassName() !== "Text") return;
+                const value = input.type === "number" || input.type === "range" ? Number(input.value) : input.value;
+                node.setAttr(input.dataset.textProperty, value);
+                transformer.forceUpdate();
+                stage.batchDraw();
+            });
+            input.addEventListener("change", recordHistory);
         });
         ratio.addEventListener("change", () => {
             const size = SIZES[ratio.value];
             const oldWidth = stage.width();
             const oldHeight = stage.height();
             transformer.nodes([]);
-            const elementScale = Math.min(size.width / oldWidth, size.height / oldHeight);
+            renderProperties();
+            const elementScale = size.width / oldWidth;
             itemLayer.getChildren().filter((node) => node !== transformer).forEach((node) => {
                 node.position({ x: node.x() * size.width / oldWidth, y: node.y() * size.height / oldHeight });
                 node.scale({ x: node.scaleX() * elementScale, y: node.scaleY() * elementScale });
@@ -618,12 +786,13 @@ export class KonvaAdapter {
             recordHistory();
         });
 
-        function addItem(node) {
+        function addItem(node, record = true) {
             itemLayer.add(node);
             transformer.nodes([node]);
             transformer.moveToTop();
             itemLayer.batchDraw();
-            recordHistory();
+            if (record) recordHistory();
+            renderProperties();
         }
         function selectTab(name) {
             overlay.querySelectorAll("[data-tab]").forEach((button) => {
@@ -642,25 +811,50 @@ export class KonvaAdapter {
         overlay.querySelectorAll("[data-template]").forEach((button) => {
             button.addEventListener("click", () => {
                 const templates = {
-                    reaction: { text: "QUE MOMENTO!", color: "#7b2cff" },
-                    victory: { text: "VITÓRIA!", color: "#008da0" },
-                    news: { text: "ACONTECEU AGORA", color: "#d42348" },
+                    highlight: { text: "HIGHLIGHT ÉPICO", color: "#8a2be2", badge: "INSANO" },
+                    reaction: { text: "NÃO ACREDITO!", color: "#e43253", badge: "CHOQUE" },
+                    impact: { text: "VOCÊ PRECISA VER", color: "#ef8c20", badge: "NOVO" },
+                    shorts: { text: "MOMENTO INSANO", color: "#008da0", badge: "SHORTS" },
+                    live: { text: "ESTAMOS AO VIVO", color: "#d42348", badge: "AO VIVO" },
                 };
                 const template = templates[button.dataset.template];
-                const width = stage.width() * 0.86;
-                const label = new Konva.Text({
-                    name: "viral-text", text: template.text, x: 10, y: 10, width: width - 20,
-                    fontSize: Math.min(34, width / 10), fontStyle: "bold", fontFamily: "Arial",
-                    fill: "#ffffff", align: "center", wrap: "word",
-                });
-                const group = new Konva.Group({
-                    name: "editable template", x: stage.width() * 0.07,
-                    y: stage.height() * 0.72, draggable: true,
-                });
-                group.add(new Konva.Rect({
-                    width, height: label.height() + 20, fill: template.color, cornerRadius: 8,
-                }), label);
-                addItem(group);
+                if (button.dataset.template === "shorts" && ratio.value !== "vertical") {
+                    ratio.value = "vertical";
+                    ratio.dispatchEvent(new Event("change"));
+                }
+                const w = stage.width(), h = stage.height();
+                addItem(new Konva.Rect({
+                    name: "editable template", x: w * 0.04, y: h * 0.65, width: w * 0.92, height: h * 0.25,
+                    fillLinearGradientStartPoint: { x: 0, y: 0 },
+                    fillLinearGradientEndPoint: { x: w * 0.92, y: h * 0.25 },
+                    fillLinearGradientColorStops: [0, template.color, 1, "#10141d"],
+                    cornerRadius: 12, draggable: true,
+                }), false);
+                addItem(new Konva.Text({
+                    name: "editable viral-text", text: template.text, x: w * 0.08, y: h * 0.69, width: w * 0.84,
+                    fontSize: w * 0.075, fontStyle: "bold", fontFamily: "Impact",
+                    fill: "#ffffff", stroke: "#000000", strokeWidth: 3, shadowColor: "#000000",
+                    shadowBlur: 8, shadowOpacity: 0.8, align: "center", draggable: true,
+                }), false);
+                addItem(new Konva.Rect({
+                    name: "editable badge", x: w * 0.08, y: h * 0.59,
+                    width: w * 0.25, height: w * 0.065, fill: template.color,
+                    cornerRadius: 5, draggable: true,
+                }), false);
+                addItem(new Konva.Text({
+                    name: "editable viral-text badge", text: template.badge, x: w * 0.08, y: h * 0.59,
+                    fontSize: w * 0.035, fontStyle: "bold", fontFamily: "Arial", fill: "#ffffff",
+                    padding: 8, draggable: true,
+                }));
+            });
+        });
+        overlay.querySelectorAll("[data-add-shape]").forEach((button) => {
+            button.addEventListener("click", () => {
+                const attrs = { name: "editable", x: stage.width() / 2, y: stage.height() / 2, draggable: true };
+                const shape = button.dataset.addShape;
+                if (shape === "rect") addItem(new Konva.Rect({ ...attrs, width: 140, height: 90, fill: "#8a2be2", cornerRadius: 8 }));
+                if (shape === "star") addItem(new Konva.Star({ ...attrs, numPoints: 5, innerRadius: 35, outerRadius: 70, fill: "#ffea00" }));
+                if (shape === "line") addItem(new Konva.Line({ ...attrs, points: [0, 0, 160, 0], stroke: "#00e5ff", strokeWidth: 8, lineCap: "round" }));
             });
         });
         find("[data-add-arrow]").addEventListener("click", () => {
@@ -720,12 +914,13 @@ export class KonvaAdapter {
             recordHistory();
         });
         function setZoom(value) {
-            zoom = Math.max(0.5, Math.min(3, value));
+            zoom = Math.max(0.5, Math.min(1.5, value));
             find("[data-zoom-value]").textContent = `${Math.round(zoom * 100)}%`;
             fitPreview();
         }
         find("[data-zoom-out]").addEventListener("click", () => setZoom(zoom - 0.25));
         find("[data-zoom-in]").addEventListener("click", () => setZoom(zoom + 0.25));
+        find("[data-fit]").addEventListener("click", () => setZoom(1));
         find("[data-solid]").addEventListener("click", () => {
             const backdrop = stage.findOne(".backdrop");
             backdrop.fillPriority("color");
@@ -741,6 +936,32 @@ export class KonvaAdapter {
                 fillLinearGradientEndPoint: { x: stage.width(), y: stage.height() },
                 fillLinearGradientColorStops: [0, "#00e5ff", 1, "#7b2cff"],
             });
+            find("[data-gradient-warm]").addEventListener("click", () => {
+                stage.findOne(".backdrop").setAttrs({
+                    fillPriority: "linear-gradient", fillLinearGradientStartPoint: { x: 0, y: 0 },
+                    fillLinearGradientEndPoint: { x: stage.width(), y: stage.height() },
+                    fillLinearGradientColorStops: [0, "#ffb800", 0.5, "#e43253", 1, "#52126d"],
+                });
+                stage.batchDraw();
+                recordHistory();
+            });
+            find("[data-dark]").addEventListener("click", () => {
+                stage.findOne(".backdrop").setAttrs({
+                    fillPriority: "linear-gradient", fillLinearGradientStartPoint: { x: 0, y: 0 },
+                    fillLinearGradientEndPoint: { x: stage.width(), y: stage.height() },
+                    fillLinearGradientColorStops: [0, "#27314a", 1, "#07090e"],
+                });
+                stage.batchDraw();
+                recordHistory();
+            });
+            find("[data-blur-background]").addEventListener("click", () => {
+                if (!background.image()) { setStatus("Adicione uma imagem de fundo para aplicar desfoque.", true); return; }
+                background.blurRadius(10);
+                applyFilters(background);
+                transformer.nodes([background]);
+                renderProperties();
+                recordHistory();
+            });
             stage.batchDraw();
             recordHistory();
         });
@@ -749,17 +970,25 @@ export class KonvaAdapter {
             transformer.nodes([background]);
             deleteSelection();
         });
-        find("[data-add-text]").addEventListener("click", () => {
-            addItem(new Konva.Text({
-                name: "editable viral-text", x: 25, y: 35, text: "TEXTO VIRAL", fontSize: 38,
-                fontFamily: "Impact, Arial Black, sans-serif", fill: "#ffea00", stroke: "#000000",
-                strokeWidth: 6, lineJoin: "round", shadowColor: "#000000", shadowBlur: 8,
-                shadowOffset: { x: 3, y: 4 }, shadowOpacity: 0.8, draggable: true,
-            }));
+        overlay.querySelectorAll("[data-text-preset]").forEach((button) => {
+            button.addEventListener("click", () => {
+                const preset = button.dataset.textPreset;
+                addItem(new Konva.Text({
+                    name: "editable viral-text", x: stage.width() * 0.05, y: stage.height() * 0.1,
+                    width: stage.width() * 0.9, text: preset === "subtitle" ? "Seu subtítulo aqui" : "TEXTO VIRAL",
+                    fontSize: stage.width() * (preset === "subtitle" ? 0.045 : 0.09),
+                    fontFamily: preset === "subtitle" ? "Arial" : "Impact",
+                    fontStyle: "bold", fill: preset === "neon" ? "#00e5ff" : preset === "subtitle" ? "#ffffff" : "#ffea00",
+                    stroke: preset === "neon" ? "#8a2be2" : "#000000",
+                    strokeWidth: preset === "subtitle" ? 1 : 4, lineJoin: "round",
+                    shadowColor: preset === "neon" ? "#8a2be2" : "#000000", shadowBlur: 8,
+                    shadowOffset: { x: 3, y: 4 }, shadowOpacity: 0.8, draggable: true,
+                }));
+            });
         });
         find("[data-add-badge]").addEventListener("click", () => {
             const text = find("[data-badge]").value;
-            const colors = { "AO VIVO": "#e43253", CLIPADO: "#8a2be2", INSANO: "#ef8c20", NOVO: "#008da0" };
+            const colors = { "AO VIVO": "#e43253", CLIPADO: "#8a2be2", INSANO: "#ef8c20", NOVO: "#008da0", "TOP 1": "#c28b00", "10/10": "#8a2be2" };
             const label = new Konva.Text({ text, fontSize: 22, fontStyle: "bold", fontFamily: "Arial", fill: "#ffffff", padding: 10 });
             const group = new Konva.Group({ name: "editable badge", x: 30, y: 110, draggable: true });
             group.add(new Konva.Rect({ width: label.width(), height: label.height(), fill: colors[text], cornerRadius: 8 }), label);
@@ -775,15 +1004,24 @@ export class KonvaAdapter {
         find("[data-save-preset]").addEventListener("click", () => {
             try {
                 const saved = snapshot();
+                const imageSources = {};
+                itemLayer.find("Image").forEach((node) => {
+                    if (!node.image()) return;
+                    const canvas = document.createElement("canvas");
+                    canvas.width = node.image().naturalWidth;
+                    canvas.height = node.image().naturalHeight;
+                    canvas.getContext("2d").drawImage(node.image(), 0, 0);
+                    imageSources[node.getAttr("imageId")] = canvas.toDataURL("image/png");
+                });
                 localStorage.setItem(presetKey, JSON.stringify({
-                    stage: saved.stage, ratio: saved.ratio, filters: saved.filters,
+                    stage: saved.stage, ratio: saved.ratio, filters: saved.filters, imageSources,
                 }));
                 setStatus("Preset do canal salvo neste navegador.");
             } catch (error) {
                 setStatus(`Não foi possível salvar o preset: ${error.message}`, true);
             }
         });
-        find("[data-load-preset]").addEventListener("click", () => {
+        find("[data-load-preset]").addEventListener("click", async () => {
             let restored;
             try {
                 const stored = localStorage.getItem(presetKey);
@@ -794,11 +1032,23 @@ export class KonvaAdapter {
                 }
                 restored = Konva.Node.create(preset.stage, document.createElement("div"));
                 const size = SIZES[preset.ratio];
-                if (restored.getClassName() !== "Stage" || restored.width() !== size.width
-                    || restored.height() !== size.height || !restored.findOne(".background")
+                if (restored.getClassName() !== "Stage" || !restored.findOne(".background")
                     || !restored.findOne(".backdrop") || !restored.findOne(".editor-elements")) {
                     throw new Error("O preset não contém um layout compatível.");
                 }
+                const loadedImages = await Promise.all(Object.entries(preset.imageSources || {}).map(async ([id, src]) => [id, await loadImage(src)]));
+                if (closed) { restored.destroy(); return; }
+                const remappedImages = new Map();
+                loadedImages.forEach(([id, image]) => {
+                    const newId = `image-${++nextImageId}`;
+                    images.set(newId, image);
+                    remappedImages.set(id, newId);
+                });
+                restored.findOne(".editor-elements").find("Image").forEach((node) => {
+                    const id = remappedImages.get(node.getAttr("imageId"));
+                    if (!id) throw new Error("O preset contém uma imagem indisponível.");
+                    node.setAttr("imageId", id);
+                });
                 stage.destroy();
                 imageVersion += 1;
                 stage = restored;
@@ -810,17 +1060,23 @@ export class KonvaAdapter {
                 bindStage();
                 updateDrawingOverlay();
                 background.image(currentImage);
+                itemLayer.find("Image").forEach((node) => {
+                    node.image(images.get(node.getAttr("imageId")) || null);
+                    applyFilters(node);
+                });
                 if (currentImage && background.width() > 0 && background.height() > 0) {
                     background.show();
-                    applyFilters();
+                    applyFilters(background);
                 } else if (currentImage) {
                     fitBackground();
                 } else {
                     background.hide();
                 }
+                if (stage.width() !== size.width || stage.height() !== size.height) ratio.dispatchEvent(new Event("change"));
                 fitPreview();
                 stage.batchDraw();
                 recordHistory();
+                renderProperties();
                 setStatus("Preset carregado com a imagem de fundo atual.");
             } catch (error) {
                 restored?.destroy();
@@ -828,18 +1084,17 @@ export class KonvaAdapter {
             }
         });
 
-        function exportImage(mimeType) {
+        function exportImage() {
+            if (textEditor) textEditor.blur();
             transformer.hide();
-            const size = stage.size();
-            const scale = stage.scale();
+            const drawVisible = drawLayer?.visible();
+            if (drawLayer) drawLayer.hide();
+            find("[data-guide-x]").hidden = true;
+            find("[data-guide-y]").hidden = true;
             try {
-                // Preserve the advertised 1080/1920 output while exporting at pixelRatio 2.
-                stage.size({ width: size.width * 1.5, height: size.height * 1.5 });
-                stage.scale({ x: scale.x * 1.5, y: scale.y * 1.5 });
-                return stage.toDataURL({ mimeType, quality: 0.92, pixelRatio: 2 });
+                return stage.toDataURL({ mimeType: "image/png", pixelRatio: 2 });
             } finally {
-                stage.size(size);
-                stage.scale(scale);
+                if (drawLayer && drawVisible) drawLayer.show();
                 transformer.show();
                 itemLayer.batchDraw();
             }
@@ -849,9 +1104,9 @@ export class KonvaAdapter {
             button.disabled = true;
             setStatus("Salvando thumbnail…");
             try {
-                const blob = await (await fetch(exportImage("image/jpeg"))).blob();
+                const blob = await (await fetch(exportImage())).blob();
                 const form = new FormData();
-                form.append("thumbnail", blob, `thumbnail_${payload.clipId}.jpg`);
+                form.append("thumbnail", blob, `thumbnail_${payload.clipId}.png`);
                 const saved = await requestJson(`/api/clips/${encodeURIComponent(payload.clipId)}/save-edited`, {
                     method: "POST", body: form,
                 });
@@ -866,7 +1121,7 @@ export class KonvaAdapter {
         find("[data-download]").addEventListener("click", () => {
             try {
                 const link = document.createElement("a");
-                link.href = exportImage("image/png");
+                link.href = exportImage();
                 link.download = `thumbnail_${payload.clipId}.png`;
                 link.click();
                 setStatus("PNG pronto para download.");
