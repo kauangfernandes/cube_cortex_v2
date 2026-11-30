@@ -14,6 +14,7 @@ from app.database import DatabaseManager
 from app.engines.live_engine import LiveEngine
 from app.engines.video_engine import VideoEngine
 from app.providers import MediaContext, ProviderRegistry
+from app.providers.base_provider import is_placeholder_avatar
 from app.services.ai_manager import AIManager
 from app.routes.clips_routes import _clip_rows, _serialize_clip
 from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, THUMBS_DIR
@@ -345,7 +346,7 @@ def _save_channel(connection: sqlite3.Connection, context: MediaContext) -> int:
     channel_url = _channel_url(context)
     existing = connection.execute(
         """
-        SELECT id FROM channels
+        SELECT id, avatar_url FROM channels
         WHERE platform = ?
           AND ((channel_handle <> '' AND channel_handle = ?)
                OR channel_url = ? OR channel_url = ?)
@@ -353,11 +354,15 @@ def _save_channel(connection: sqlite3.Connection, context: MediaContext) -> int:
         """,
         (context.platform, context.channel_handle, channel_url, context.stream_or_video_url),
     ).fetchone()
+    avatar_url = context.avatar_url
+    if existing is not None and is_placeholder_avatar(avatar_url) and not is_placeholder_avatar(existing["avatar_url"]):
+        avatar_url = existing["avatar_url"]
+        context.avatar_url = avatar_url
     values = (
         channel_url,
         context.channel_handle,
         context.channel_name,
-        context.avatar_url,
+        avatar_url,
         int(context.is_live),
         context.stream_or_video_url if context.is_live else None,
     )

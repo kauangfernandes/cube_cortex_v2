@@ -93,15 +93,13 @@
                     aria-pressed="false" title="Autoedição dos novos cortes">
                 <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Autoedição
             </button>
-            <label class="profile-control" for="performance-profile">
-                <span>Perfil de execução</span>
-                <select id="performance-profile" aria-label="Perfil de execução">
-                    <option value="auto">Auto</option>
-                    <option value="lite">Lite</option>
-                    <option value="balanced">Equilibrado</option>
-                    <option value="ultra_gpu">Ultra / GPU</option>
-                </select>
-            </label>
+            <select class="profile-control" id="performance-profile-select" aria-label="Perfil de execução">
+                <option value="" disabled>Perfil de execução</option>
+                <option value="auto" selected>Auto</option>
+                <option value="lite">Lite</option>
+                <option value="balanced">Equilibrado</option>
+                <option value="ultra_gpu">Ultra / GPU</option>
+            </select>
           </div>
         </div>
 

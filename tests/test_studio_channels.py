@@ -14,6 +14,77 @@ from app.routes import clips_routes, studio_routes
 
 
 class ProviderAvatarTests(unittest.TestCase):
+    def test_twitch_prefers_metadata_avatar_and_square_thumbnail(self) -> None:
+        cases = [
+            {"uploader_avatar": "https://example.test/avatar.jpg"},
+            {"channel_avatar": "https://example.test/avatar.jpg"},
+            {"thumbnails": [
+                {"url": "https://example.test/preview.jpg", "width": 1920, "height": 1080},
+                {"url": "https://example.test/avatar.jpg", "width": 300, "height": 300},
+            ]},
+        ]
+        for metadata in cases:
+            with self.subTest(metadata=metadata), patch("yt_dlp.YoutubeDL") as ydl, \
+                    patch("app.providers.twitch_provider.requests.get") as get:
+                ydl.return_value.__enter__.return_value.extract_info.return_value = {
+                    "channel": "Canal", "uploader_id": "canal", "is_live": True, **metadata,
+                }
+                context = TwitchProvider().resolve_context("https://twitch.tv/canal")
+                self.assertEqual(context.avatar_url, "https://example.test/avatar.jpg")
+                get.assert_not_called()
+
+    def test_twitch_profile_lookup_rejects_preview_and_extracts_actual_profile(self) -> None:
+        metadata = {
+            "channel": "Canal", "uploader_id": "canal", "is_live": True,
+            "uploader_avatar": "https://ui-avatars.com/api/?name=Canal",
+            "thumbnails": [{"url": "https://example.test/live.jpg", "width": 1280, "height": 720}],
+        }
+        html = (
+            '<meta property="og:image" content="https://static-cdn.jtvnw.net/previews-ttv/live.jpg">'
+            '<meta content="https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png?x=1&amp;y=2" property="og:image">'
+        )
+        with patch("yt_dlp.YoutubeDL") as ydl, patch("app.providers.twitch_provider.requests.get") as get:
+            ydl.return_value.__enter__.return_value.extract_info.return_value = metadata
+            get.return_value.text = html
+            context = TwitchProvider().resolve_context("https://twitch.tv/canal")
+        self.assertEqual(context.avatar_url, "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png?x=1&y=2")
+        self.assertEqual(get.call_args.args[0], "https://www.twitch.tv/canal")
+        self.assertEqual(get.call_args.kwargs["timeout"], 5)
+
+    def test_twitch_profile_failure_uses_generated_avatar(self) -> None:
+        import requests
+        with patch("yt_dlp.YoutubeDL") as ydl, patch("app.providers.twitch_provider.requests.get") as get:
+            ydl.return_value.__enter__.return_value.extract_info.return_value = {
+                "channel": "Canal", "uploader_id": "canal", "is_live": True,
+            }
+            get.side_effect = requests.Timeout("timeout")
+            context = TwitchProvider().resolve_context("https://twitch.tv/canal")
+        self.assertIn("ui-avatars.com", context.avatar_url)
+
+    def test_twitch_does_not_use_previews_or_request_invalid_handles(self) -> None:
+        provider = TwitchProvider()
+        with patch("yt_dlp.YoutubeDL") as ydl, patch("app.providers.twitch_provider.requests.get") as get:
+            ydl.return_value.__enter__.return_value.extract_info.return_value = {
+                "channel": "Canal", "uploader_id": "canal", "is_live": True,
+                "thumbnails": [{"url": "https://static-cdn.jtvnw.net/previews-ttv/live.jpg",
+                                "width": 300, "height": 300}],
+            }
+            get.return_value.text = '<meta property="og:image" content="https://example.test/preview.jpg">'
+            context = provider.resolve_context("https://twitch.tv/canal")
+            self.assertIn("ui-avatars.com", context.avatar_url)
+            self.assertEqual(provider._fetch_twitch_avatar("../outro"), "")
+            self.assertEqual(get.call_count, 1)
+
+    def test_twitch_profile_lookup_is_attempted_when_ytdlp_fails(self) -> None:
+        with patch("yt_dlp.YoutubeDL") as ydl, patch("app.providers.twitch_provider.requests.get") as get:
+            ydl.return_value.__enter__.return_value.extract_info.side_effect = RuntimeError("offline")
+            get.return_value.text = (
+                '<meta property="og:image" '
+                'content="https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png">'
+            )
+            context = TwitchProvider().resolve_context("https://twitch.tv/canal")
+        self.assertEqual(context.avatar_url, "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png")
+
     def test_metadata_avatars_and_fallbacks(self) -> None:
         providers = [
             (YouTubeProvider(), "https://youtube.com/@canal"),
@@ -196,6 +267,29 @@ class StudioChannelRouteTests(unittest.TestCase):
         }]
         self.assertEqual(second.json["data"]["channels"], expected)
         self.assertEqual(self.client.get("/api/studio/channels").json["data"]["channels"], expected)
+
+    def test_search_replaces_placeholder_but_preserves_avatar_on_lookup_failure(self) -> None:
+        context = MediaContext(
+            platform="twitch", content_type="channel", media_id="", title="Canal",
+            channel_name="Canal", channel_handle="canal",
+            avatar_url="https://ui-avatars.com/api/?name=Canal",
+            stream_or_video_url="https://twitch.tv/canal", is_live=False,
+            duration_seconds=0, chat_available=False, raw_metadata={},
+        )
+        with patch.object(studio_routes._provider_registry, "resolve", return_value=context), \
+                patch.object(studio_routes._live_engine, "add_or_focus_stream"):
+            first = self.client.post("/api/studio/search", json={"query": "twitch.tv/canal"})
+            context.avatar_url = "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png"
+            second = self.client.post("/api/studio/search", json={"query": "twitch.tv/canal"})
+            context.avatar_url = "https://ui-avatars.com/api/?name=Canal"
+            third = self.client.post("/api/studio/search", json={"query": "twitch.tv/canal"})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.json["data"]["channels"][0]["avatar_url"],
+                         "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png")
+        self.assertEqual(third.json["data"]["channels"][0]["avatar_url"],
+                         "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png")
+        self.assertEqual(third.json["data"]["context"]["avatar_url"],
+                         "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png")
 
     def test_delete_preserves_clip_and_reports_missing_channel(self) -> None:
         with self.factory() as connection:

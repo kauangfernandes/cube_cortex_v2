@@ -39,7 +39,7 @@ function updateMetrics(data) {
     document.querySelector("#ram-meter").style.width = `${Math.min(100, ram / 40.96)}%`;
     document.querySelector("#gpu-meter").style.width = `${Math.min(100, Math.max(gpu, 0))}%`;
 
-    const profileSelect = document.querySelector("#performance-profile");
+    const profileSelect = document.querySelector("#performance-profile-select");
     if (profileSelect && profileSelect.value !== data.performance_profile) {
         profileSelect.value = data.performance_profile;
     }
@@ -84,7 +84,7 @@ async function toggleService(button, selector, endpoint, enabled) {
 }
 
 export function initializeTelemetry() {
-    const profileSelect = document.querySelector("#performance-profile");
+    const profileSelect = document.querySelector("#performance-profile-select");
     profileSelect?.addEventListener("change", async () => {
         profileSelect.disabled = true;
         try {

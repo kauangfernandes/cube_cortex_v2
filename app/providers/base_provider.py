@@ -46,6 +46,20 @@ def _is_http_url(value: Any) -> bool:
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
+def is_placeholder_avatar(value: Any) -> bool:
+    """Identifica imagens ausentes, inválidas ou avatares genéricos conhecidos."""
+    if not _is_http_url(value):
+        return True
+    parsed = urlparse(value)
+    if (parsed.hostname or "").lower() == "ui-avatars.com":
+        return True
+    path = parsed.path.lower()
+    return any(marker in path for marker in (
+        "default_profile_image", "default-avatar", "default_avatar",
+        "placeholder", "previews-ttv", "channel_offline_image",
+    ))
+
+
 def enrich_channel_avatar(
     metadata: dict[str, Any], domains: set[str], *, is_media: bool = False
 ) -> dict[str, Any]:

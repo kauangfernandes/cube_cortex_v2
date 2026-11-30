@@ -290,8 +290,7 @@ button:disabled {
     gap: 2px;
 }
 
-.metric-label,
-.profile-control > span {
+.metric-label {
     color: var(--muted);
     font-size: 10px;
 }
@@ -324,9 +323,14 @@ button:disabled {
 }
 
 .profile-control {
-    display: grid;
     min-width: 148px;
-    gap: 5px;
+    height: 33px;
+    padding: 0 30px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--text);
+    font-size: 11px;
 }
 
 .auto-edit-toggle {
@@ -343,16 +347,6 @@ button:disabled {
 .auto-edit-toggle.is-on {
     border-color: var(--cyan);
     color: var(--cyan);
-}
-
-.profile-control select {
-    min-height: 32px;
-    padding: 0 30px 0 10px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--panel);
-    color: var(--text);
-    font-size: 11px;
 }
 
 .system-status {
