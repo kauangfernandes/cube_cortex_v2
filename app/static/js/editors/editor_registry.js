@@ -29,7 +29,7 @@ export class EditorRegistry {
     }
 
     setImageEditor(type) {
-        if (!["konva", "filerobot"].includes(type) || !editorAdapters.has(type)) {
+        if (type !== "konva" || !editorAdapters.has(type)) {
             throw new Error("Editor de imagem não registrado.");
         }
         this.imageEditor = type;

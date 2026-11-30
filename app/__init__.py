@@ -1,6 +1,6 @@
 """Inicialização da aplicação Flask."""
 
-from flask import Flask
+from flask import Flask, Response, request
 
 from app.database import init_db
 from app.routes.clips_routes import clips_bp
@@ -20,5 +20,13 @@ def create_app() -> Flask:
     app.register_blueprint(clips_bp)
     app.register_blueprint(publish_bp)
     app.register_blueprint(api_bp)
+
+    @app.after_request
+    def openreel_headers(response: Response) -> Response:
+        if request.path.startswith("/static/vendor/openreel/"):
+            response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+            response.headers["Cross-Origin-Embedder-Policy"] = "credentialless"
+        return response
+
     init_db()
     return app

@@ -389,12 +389,6 @@
                     </div>
                     <button class="secondary-button" data-refresh-clips="edited" type="button">Atualizar lista</button>
                 </div>
-                <label class="field-label image-editor-choice" for="image-editor-choice">Editor de imagem
-                    <select id="image-editor-choice">
-                        <option value="konva">Konva.js (Templates/Camadas)</option>
-                        <option value="filerobot">Filerobot (Filtros/Ajustes)</option>
-                    </select>
-                </label>
                 <div class="clip-platform-filters" data-clip-filters="edited" role="group" aria-label="Filtrar clipes editados por plataforma">
                     <button class="clip-platform-filter is-active" data-clip-status="edited" data-clip-platform="" type="button" aria-pressed="true">Todos</button>
                     <button class="clip-platform-filter" data-clip-status="edited" data-clip-platform="youtube" type="button" aria-pressed="false">YouTube</button>
@@ -483,9 +477,21 @@
         </div>
         <div id="clip-details-content" class="clip-details-content"></div>
     </dialog>
+    <div id="official-editor-modal" class="editor-overlay" hidden>
+        <section class="official-editor-window" role="dialog" aria-modal="true" aria-labelledby="official-editor-name">
+            <header class="official-editor-header">
+                <strong id="official-editor-name" data-editor-name></strong>
+                <span data-editor-title></span>
+                <button class="secondary-button" type="button" data-editor-expand aria-pressed="false">Expandir</button>
+                <button class="primary-button" type="button" data-editor-save>Salvar no Clipe</button>
+                <button class="icon-button" type="button" data-editor-close aria-label="Fechar editor">×</button>
+            </header>
+            <div class="official-editor-workspace" data-editor-workspace></div>
+        </section>
+    </div>
     <div id="editor-modal-root"></div>
     <div id="publishing-modal-root"></div>
-    <script src="https://unpkg.com/konva@9/konva.min.js"></script>
+    <script src="{{ url_for('static', filename='vendor/konva/konva.min.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/studio_app.js') }}"></script>
 </body>
 </html>

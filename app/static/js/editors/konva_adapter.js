@@ -1,3 +1,5 @@
+import { mountOfficialEditor } from "./official_editor_modal.js";
+
 const PRESET_PREFIX = "cube-konva-preset:";
 const SIZES = {
     vertical: { width: 360, height: 640 },
@@ -24,6 +26,22 @@ function loadImage(url) {
     });
 }
 
+async function loadKonva() {
+    if (globalThis.Konva) return globalThis.Konva;
+    await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/static/vendor/konva/konva.min.js";
+        script.onload = resolve;
+        script.onerror = () => {
+            script.remove();
+            reject(new Error("Não foi possível carregar o Konva.js local."));
+        };
+        document.head.append(script);
+    });
+    if (!globalThis.Konva) throw new Error("O bundle local do Konva.js é inválido.");
+    return globalThis.Konva;
+}
+
 export class KonvaAdapter {
     constructor() {
         this.closeEditor = null;
@@ -47,14 +65,13 @@ export class KonvaAdapter {
 
     async open(payload) {
         if (!payload?.clipId) throw new TypeError("O editor precisa do ID do clipe.");
-        const Konva = globalThis.Konva;
-        if (!Konva) throw new Error("Não foi possível carregar o Konva.js. Verifique a conexão com a CDN.");
+        const Konva = await loadKonva();
         this.fechar();
 
         const overlay = document.createElement("div");
-        overlay.className = "editor-overlay";
+        overlay.className = "official-editor-content";
         overlay.innerHTML = `
-            <section class="konva-modal" id="modalKonvaEditor" role="dialog" aria-modal="true" aria-labelledby="konva-title">
+            <section class="konva-modal" id="modalKonvaEditor">
                 <header class="konva-toolbar">
                     <h2 id="konva-title">Estúdio de capa</h2>
                     <div class="konva-toolbar-actions">
@@ -93,7 +110,9 @@ export class KonvaAdapter {
                     <aside class="konva-controls">
                         <section data-panel="templates">
                             <h3>Templates</h3><p class="muted-copy">Reutilize o layout deste canal.</p>
-                            <button class="secondary-button full-width" type="button" data-template>Adicionar destaque</button>
+                            <button class="secondary-button full-width" type="button" data-template="reaction">Template Reação</button>
+                            <button class="secondary-button full-width" type="button" data-template="victory">Template Vitória</button>
+                            <button class="secondary-button full-width" type="button" data-template="news">Template Notícia</button>
                             <button class="secondary-button full-width" type="button" data-save-preset>Salvar Preset (JSON)</button>
                             <button class="secondary-button full-width" type="button" data-load-preset>Carregar Preset</button>
                             <label class="field-label">Plataforma para hashtags
@@ -114,6 +133,7 @@ export class KonvaAdapter {
                             <label class="field-label">Brilho<input data-filter="brightness" type="range" min="-1" max="1" value="0" step="0.05"></label>
                             <label class="field-label">Contraste<input data-filter="contrast" type="range" min="-100" max="100" value="0" step="1"></label>
                             <label class="field-label">Saturação<input data-filter="saturation" type="range" min="-2" max="2" value="0" step="0.05"></label>
+                            <label class="field-label">Desfoque<input data-filter="blur" type="range" min="0" max="20" value="0" step="1"></label>
                         </section>
                         <section data-panel="elements" hidden>
                             <h3>Elementos</h3>
@@ -145,7 +165,7 @@ export class KonvaAdapter {
                         </section>
                     </aside>
                     <div class="konva-preview" data-preview>
-                        <div class="konva-stage-frame" data-stage-frame><div class="konva-stage-mount" data-stage></div></div>
+                        <div class="konva-stage-frame" data-stage-frame><div class="konva-stage-mount" data-stage></div><div class="konva-guide konva-guide-vertical" data-guide-x hidden></div><div class="konva-guide konva-guide-horizontal" data-guide-y hidden></div></div>
                     </div>
                 </div>
                 <footer class="konva-footer">
@@ -154,8 +174,12 @@ export class KonvaAdapter {
                     <div class="konva-zoom"><button type="button" data-zoom-out aria-label="Diminuir zoom">−</button><output data-zoom-value>100%</output><button type="button" data-zoom-in aria-label="Aumentar zoom">+</button></div>
                 </footer>
             </section>`;
-        document.querySelector("#editor-modal-root").append(overlay);
         const find = (selector) => overlay.querySelector(selector);
+        const unmount = mountOfficialEditor(overlay, {
+            name: "Konva Studio", title: payload.title,
+            onSave: () => find("[data-save]").click(),
+            onClose: () => close(),
+        });
         const mount = find("[data-stage]");
         const frame = find("[data-stage-frame]");
         const preview = find("[data-preview]");
@@ -206,9 +230,10 @@ export class KonvaAdapter {
             background.brightness(values.brightness);
             background.contrast(values.contrast);
             background.saturation(values.saturation);
-            if (values.brightness || values.contrast || values.saturation) {
+            background.blurRadius(values.blur);
+            if (values.brightness || values.contrast || values.saturation || values.blur) {
                 background.cache({ pixelRatio: 3 });
-                background.filters([Konva.Filters.Brighten, Konva.Filters.Contrast, Konva.Filters.HSL]);
+                background.filters([Konva.Filters.Brighten, Konva.Filters.Contrast, Konva.Filters.HSL, Konva.Filters.Blur]);
             } else {
                 background.filters([]);
             }
@@ -258,7 +283,22 @@ export class KonvaAdapter {
                 }
                 itemLayer.batchDraw();
             });
-            stage.on("dragend transformend", () => recordHistory());
+            stage.on("dragmove", (event) => {
+                const node = event.target;
+                if (!node.hasName("editable")) return;
+                const bounds = node.getClientRect({ relativeTo: stage });
+                const dx = stage.width() / 2 - (bounds.x + bounds.width / 2);
+                const dy = stage.height() / 2 - (bounds.y + bounds.height / 2);
+                find("[data-guide-x]").hidden = Math.abs(dx) > 5;
+                find("[data-guide-y]").hidden = Math.abs(dy) > 5;
+                if (Math.abs(dx) <= 5) node.x(node.x() + dx);
+                if (Math.abs(dy) <= 5) node.y(node.y() + dy);
+            });
+            stage.on("dragend transformend", () => {
+                find("[data-guide-x]").hidden = true;
+                find("[data-guide-y]").hidden = true;
+                recordHistory();
+            });
             stage.on("mousedown touchstart", (event) => {
                 if (!drawing) return;
                 event.evt.preventDefault();
@@ -378,6 +418,7 @@ export class KonvaAdapter {
                 name.className = "konva-layer-name";
                 name.textContent = node === background ? "Imagem de fundo"
                     : node.hasName("viral-text") ? node.text()
+                    : node.hasName("template") ? "Template"
                     : node.hasName("badge") ? "Selo"
                     : node.hasName("emoji") ? "Emoji"
                     : node.hasName("drawing") ? "Desenho"
@@ -425,7 +466,7 @@ export class KonvaAdapter {
             observer.disconnect();
             document.removeEventListener("keydown", onKeyDown);
             stage.destroy();
-            overlay.remove();
+            unmount();
             if (thisAdapter.closeEditor === close) thisAdapter.closeEditor = null;
         }
         const thisAdapter = this;
@@ -598,7 +639,30 @@ export class KonvaAdapter {
             button.addEventListener("click", () => selectTab(button.dataset.tab));
         });
         find("[data-effects]").addEventListener("click", () => selectTab("photos"));
-        find("[data-template]").addEventListener("click", () => find("[data-add-text]").click());
+        overlay.querySelectorAll("[data-template]").forEach((button) => {
+            button.addEventListener("click", () => {
+                const templates = {
+                    reaction: { text: "QUE MOMENTO!", color: "#7b2cff" },
+                    victory: { text: "VITÓRIA!", color: "#008da0" },
+                    news: { text: "ACONTECEU AGORA", color: "#d42348" },
+                };
+                const template = templates[button.dataset.template];
+                const width = stage.width() * 0.86;
+                const label = new Konva.Text({
+                    name: "viral-text", text: template.text, x: 10, y: 10, width: width - 20,
+                    fontSize: Math.min(34, width / 10), fontStyle: "bold", fontFamily: "Arial",
+                    fill: "#ffffff", align: "center", wrap: "word",
+                });
+                const group = new Konva.Group({
+                    name: "editable template", x: stage.width() * 0.07,
+                    y: stage.height() * 0.72, draggable: true,
+                });
+                group.add(new Konva.Rect({
+                    width, height: label.height() + 20, fill: template.color, cornerRadius: 8,
+                }), label);
+                addItem(group);
+            });
+        });
         find("[data-add-arrow]").addEventListener("click", () => {
             addItem(new Konva.Arrow({
                 name: "editable", x: 40, y: 120, points: [0, 0, 140, 70],
@@ -766,9 +830,16 @@ export class KonvaAdapter {
 
         function exportImage(mimeType) {
             transformer.hide();
+            const size = stage.size();
+            const scale = stage.scale();
             try {
-                return stage.toDataURL({ mimeType, quality: 0.92, pixelRatio: 3 });
+                // Preserve the advertised 1080/1920 output while exporting at pixelRatio 2.
+                stage.size({ width: size.width * 1.5, height: size.height * 1.5 });
+                stage.scale({ x: scale.x * 1.5, y: scale.y * 1.5 });
+                return stage.toDataURL({ mimeType, quality: 0.92, pixelRatio: 2 });
             } finally {
+                stage.size(size);
+                stage.scale(scale);
                 transformer.show();
                 itemLayer.batchDraw();
             }

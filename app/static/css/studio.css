@@ -2385,6 +2385,101 @@ button.toast-main {
     backdrop-filter: blur(9px);
 }
 
+#official-editor-modal[hidden] {
+    display: none;
+}
+
+.official-editor-window {
+    display: grid;
+    width: 94vw;
+    height: 90vh;
+    grid-template-rows: 44px minmax(0, 1fr);
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: #111621;
+}
+
+.is-expanded .official-editor-window {
+    width: 100vw;
+    height: 100vh;
+    border: 0;
+    border-radius: 0;
+}
+
+.official-editor-header {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--line);
+}
+
+.official-editor-header [data-editor-title] {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.official-editor-header button {
+    min-height: 32px;
+}
+
+.official-editor-workspace,
+.official-editor-content {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+.openreel-embedded {
+    position: relative;
+    width: 100%;
+    height: 100%;
+}
+
+.openreel-embedded iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+.openreel-embedded-status {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    max-width: min(440px, 85%);
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: rgba(17, 22, 33, 0.94);
+    color: var(--text);
+    pointer-events: none;
+}
+
+.official-editor-content > .konva-modal,
+.official-editor-content > .reel-editor-modal {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+}
+
+.official-editor-content .konva-toolbar h2,
+.official-editor-content .konva-toolbar [data-save],
+.official-editor-content .konva-toolbar [data-close-editor],
+.official-editor-content .reel-toolbar h2,
+.official-editor-content .reel-toolbar [data-export],
+.official-editor-content .reel-toolbar [data-close-editor] {
+    display: none;
+}
+
 .reel-editor-modal {
     display: grid;
     width: min(1400px, 100%);
@@ -2697,39 +2792,6 @@ button.toast-main {
     font-size: 10px;
 }
 
-.filerobot-modal {
-    position: relative;
-    display: grid;
-    width: min(1100px, 100%);
-    height: min(90vh, 820px);
-    grid-template-rows: auto auto minmax(0, 1fr);
-    overflow: hidden;
-    border: 1px solid #30394b;
-    border-radius: 14px;
-    background: #10141d;
-}
-
-.filerobot-container {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-}
-
-.filerobot-modal > .editor-status {
-    margin: 0;
-    padding: 5px 14px;
-    background: #111621;
-}
-
-.filerobot-modal > .editor-status.is-error {
-    color: #ffc0ca;
-}
-
-.image-editor-choice {
-    max-width: 330px;
-    margin-bottom: 20px;
-}
-
 .konva-modal {
     display: grid;
     width: min(1500px, 100%);
@@ -2918,6 +2980,27 @@ button.toast-main {
     top: 0;
     left: 0;
     transform-origin: top left;
+}
+
+.konva-guide:not([hidden]) {
+    position: absolute;
+    z-index: 1;
+    background: #00e5ff;
+    pointer-events: none;
+}
+
+.konva-guide-vertical {
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+}
+
+.konva-guide-horizontal {
+    top: 50%;
+    right: 0;
+    left: 0;
+    height: 1px;
 }
 
 .konva-controls {
@@ -3336,10 +3419,6 @@ button.toast-main {
         grid-column: 1 / -1;
     }
 
-    .filerobot-modal {
-        width: 100%;
-        height: 96vh;
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {

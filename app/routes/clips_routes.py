@@ -5,6 +5,7 @@ import json
 import math
 import sqlite3
 import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -332,6 +333,57 @@ def render_composition(clip_id: int) -> tuple[Response, int]:
         return _error(f"Não foi possível atualizar o clipe: {exc}", 500, "database_error")
     except OSError as exc:
         return _error(f"Não foi possível acessar os arquivos: {exc}", 500, "file_error")
+
+
+@clips_bp.post("/api/clips/<int:clip_id>/gameplay-preview")
+def gameplay_preview(clip_id: int) -> Response | tuple[Response, int]:
+    """Renderiza uma composição temporária sem alterar o vídeo salvo no clipe."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Envie as áreas de gameplay e câmera em JSON.", 400, "invalid_layout")
+    try:
+        game = normalize_crop(data.get("gameplay_crop"))
+        camera = normalize_crop(data.get("facecam_crop"))
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_layout")
+
+    temporary = tempfile.TemporaryDirectory(prefix="cube-gameplay-preview-")
+    try:
+        output = VideoEngine().render_edited_video(
+            clip_id, gameplay_crop=game, facecam_crop=camera,
+            temporary_output=Path(temporary.name) / "preview.mp4",
+        )
+    except (ClipNotFoundError, VideoSourceError, ValueError, FileNotFoundError,
+            subprocess.TimeoutExpired, subprocess.CalledProcessError, sqlite3.Error, OSError) as exc:
+        temporary.cleanup()
+        if isinstance(exc, ClipNotFoundError):
+            return _error(str(exc), 404, "clip_not_found")
+        if isinstance(exc, VideoSourceError):
+            return _error(str(exc), 404, "media_not_found")
+        if isinstance(exc, ValueError):
+            return _error(str(exc), 400, "invalid_layout")
+        if isinstance(exc, FileNotFoundError):
+            return _error("FFmpeg ou ffprobe não está disponível.", 503, "ffmpeg_unavailable")
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return _error("A renderização excedeu o tempo limite.", 504, "render_timeout")
+        if isinstance(exc, subprocess.CalledProcessError):
+            current_app.logger.error("Falha ao renderizar prévia do clipe %s: %s", clip_id, exc.stderr)
+            return _error("Não foi possível renderizar o gameplay.", 422, "render_error")
+        current_app.logger.exception("Falha ao preparar prévia do clipe %s", clip_id)
+        return _error(f"Não foi possível preparar o vídeo: {exc}", 500, "preview_error")
+
+    def chunks():
+        try:
+            with output.open("rb") as file:
+                while chunk := file.read(1024 * 1024):
+                    yield chunk
+        finally:
+            temporary.cleanup()
+
+    response = Response(chunks(), mimetype="video/mp4")
+    response.call_on_close(temporary.cleanup)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @clips_bp.post("/api/clips/<int:clip_id>/auto-edit")

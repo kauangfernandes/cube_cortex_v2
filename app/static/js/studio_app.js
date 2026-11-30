@@ -2,7 +2,6 @@ import { initializeHashtagAnalyzer } from "./hashtag_ui.js";
 import { initializeTelemetry } from "./telemetry_ui.js";
 import { PlayerAdapter } from "./player_adapter.js";
 import { editorRegistry } from "./editors/editor_registry.js";
-import { filerobotAdapter } from "./editors/filerobot_adapter.js";
 import { konvaAdapter } from "./editors/konva_adapter.js";
 import { openReelAdapter } from "./editors/openreel_adapter.js";
 import { gameplayPreEditor } from "./editors/gameplay_preeditor.js";
@@ -100,7 +99,6 @@ function updateLiveWatchPolling() {
 
 editorRegistry.register("video", openReelAdapter);
 editorRegistry.register("konva", konvaAdapter);
-editorRegistry.register("filerobot", filerobotAdapter);
 editorRegistry.setImageEditor("konva");
 
 function showToast(message, type = "success") {
@@ -922,6 +920,7 @@ function renderClipDetails(clip) {
         editVideo.addEventListener("click", () => {
             const options = {
                 clipId: clip.id,
+                title: clip.title,
                 mediaUrl: clip.file_url,
                 originalMediaUrl: clip.media?.original_video || clip.file_url,
                 thumbnailUrl: clip.thumbnail_url,
@@ -2060,9 +2059,6 @@ document.querySelector("#stream-layout-toggle").addEventListener("click", () => 
     }
     renderStreamPlayers();
     renderStreamChips();
-});
-document.querySelector("#image-editor-choice").addEventListener("change", (event) => {
-    editorRegistry.setImageEditor(event.currentTarget.value);
 });
 initializeNavigation();
 initializeStudioForms();

@@ -4,6 +4,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .vscode/
+app/static/vendor/konva-src/
+app/static/vendor/openreel-src/
+app/static/vendor/openreel/
 
 .env
 .env.*

@@ -144,6 +144,48 @@ class GameplayRenderTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual((row["edited_video_path"], row["status"]), (str(path), "edited"))
 
+    def test_gameplay_preview_streams_vertical_video_without_changing_clip(self) -> None:
+        with self.factory() as connection:
+            connection.execute(
+                "UPDATE clips SET edited_video_path = ?, status = 'edited' WHERE id = ?",
+                (str(self.source), self.clip_id),
+            )
+        response = self.client.post(f"/api/clips/{self.clip_id}/gameplay-preview", json={
+            "gameplay_crop": self.game, "facecam_crop": self.camera,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "video/mp4")
+        preview = Path(self.temp.name) / "preview.mp4"
+        preview.write_bytes(response.get_data())
+        response.close()
+        stream = json.loads(subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "stream=width,height", "-of", "json", str(preview)],
+            check=True, capture_output=True, text=True, timeout=30,
+        ).stdout)["streams"][0]
+        self.assertEqual((stream["width"], stream["height"]), (1080, 1920))
+        with self.factory() as connection:
+            row = connection.execute(
+                "SELECT edited_video_path, status FROM clips WHERE id = ?", (self.clip_id,)
+            ).fetchone()
+        self.assertEqual((row["edited_video_path"], row["status"]), (str(self.source), "edited"))
+        self.assertEqual(list(self.edited.iterdir()), [])
+
+    def test_gameplay_preview_rejects_invalid_layout(self) -> None:
+        response = self.client.post(f"/api/clips/{self.clip_id}/gameplay-preview", json={
+            "gameplay_crop": self.game, "facecam_crop": {"x": 0, "y": 0, "width": -1, "height": 1},
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_gameplay_preview_reports_render_failure(self) -> None:
+        with patch.object(video_engine.VideoEngine, "render_edited_video",
+                          side_effect=subprocess.CalledProcessError(1, ["ffmpeg"])):
+            response = self.client.post(f"/api/clips/{self.clip_id}/gameplay-preview", json={
+                "gameplay_crop": self.game, "facecam_crop": self.camera,
+            })
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json["error"]["code"], "render_error")
+
     def test_invalid_input_and_render_failure_preserve_previous_video(self) -> None:
         with self.factory() as connection:
             connection.execute(

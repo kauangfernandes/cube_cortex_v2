@@ -1,4 +1,7 @@
 import { drawGameplay, gameplayPreEditor } from "./gameplay_preeditor.js";
+import { mountOfficialEditor } from "./official_editor_modal.js";
+
+const OPENREEL_URL = "/static/vendor/openreel/index.html";
 
 async function uploadEditedVideo(clipId, blob) {
     const formData = new FormData();
@@ -12,6 +15,189 @@ async function uploadEditedVideo(clipId, blob) {
         throw new Error(result.error?.message || "Não foi possível salvar o vídeo editado.");
     }
     return result.data;
+}
+
+async function openEmbeddedEditor(payload) {
+    const container = document.createElement("div");
+    container.className = "openreel-embedded";
+    const iframe = document.createElement("iframe");
+    iframe.title = "OpenReel Video";
+    iframe.src = `${OPENREEL_URL}#/editor`;
+    const status = document.createElement("p");
+    status.className = "openreel-embedded-status";
+    status.setAttribute("role", "status");
+    status.textContent = "Carregando OpenReel…";
+    container.append(iframe, status);
+    const controller = new AbortController();
+    let closed = false;
+    let busy = false;
+    let observer = null;
+    let timer = null;
+    let frameDocument = null;
+    let pendingExport = null;
+    let importStarted = false;
+
+    const setStatus = (message) => { if (!closed) status.textContent = message; };
+    const currentDocument = () => {
+        const frameWindow = iframe.contentWindow;
+        if (!frameWindow || frameWindow.location.origin !== location.origin
+            || frameWindow.location.pathname !== OPENREEL_URL) {
+            throw new Error("O OpenReel saiu do endereço local esperado.");
+        }
+        return frameWindow.document;
+    };
+    const close = () => {
+        if (closed || busy) return;
+        closed = true;
+        controller.abort();
+        observer?.disconnect();
+        clearTimeout(timer);
+        frameDocument?.removeEventListener("click", captureExport, true);
+        document.removeEventListener("keydown", onKeyDown);
+        unmount();
+    };
+    const onKeyDown = (event) => {
+        if (event.key === "Escape" && !document.querySelector("#editor-modal-root .editor-overlay")) close();
+    };
+    const saveExport = async () => {
+        if (!pendingExport || busy) return;
+        busy = true;
+        setStatus("Salvando vídeo editado no clipe…");
+        try {
+            const saved = await uploadEditedVideo(payload.clipId, pendingExport);
+            payload.onSaved?.(saved);
+            pendingExport = null;
+            setStatus("Vídeo editado salvo no clipe.");
+        } catch (error) {
+            setStatus(`${error.message || "Falha ao salvar o vídeo."} Clique em Salvar no Clipe para tentar novamente.`);
+        } finally {
+            busy = false;
+        }
+    };
+    const captureExport = (event) => {
+        const anchor = event.target.closest?.("a[download]");
+        if (!anchor || !anchor.href.startsWith("blob:")
+            || !/\.(mp4|webm)$/i.test(anchor.download)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (busy) {
+            setStatus("Aguarde o salvamento da exportação anterior.");
+            return;
+        }
+        busy = true;
+        const type = anchor.download.toLowerCase().endsWith(".webm") ? "video/webm" : "video/mp4";
+        setStatus("Recebendo vídeo exportado…");
+        void fetch(anchor.href).then((response) => {
+            if (!response.ok) throw new Error("Não foi possível ler o vídeo exportado.");
+            return response.blob();
+        }).then((blob) => {
+            if (!blob.size) throw new Error("O vídeo exportado está vazio.");
+            pendingExport = new Blob([blob], { type });
+            busy = false;
+            return saveExport();
+        }).catch((error) => {
+            busy = false;
+            setStatus(error.message || "Não foi possível receber o vídeo exportado.");
+        });
+    };
+    const openExport = () => {
+        if (busy) return;
+        if (pendingExport) {
+            void saveExport();
+            return;
+        }
+        try {
+            const button = currentDocument().querySelector("[data-editor-export-control]");
+            if (!button || button.disabled || button.dataset.exportState !== "idle") {
+                throw new Error("O controle de exportação ainda não está disponível.");
+            }
+            button.click();
+            setStatus("Exporte em MP4 ou WebM usando a opção de download do OpenReel.");
+        } catch (error) {
+            setStatus(error.message || "Não foi possível abrir a exportação.");
+        }
+    };
+    const unmount = mountOfficialEditor(container, {
+        name: "OpenReel Video", title: payload.title, onSave: openExport, onClose: close,
+    });
+    document.addEventListener("keydown", onKeyDown);
+
+    iframe.addEventListener("load", () => {
+        if (closed) return;
+        observer?.disconnect();
+        clearTimeout(timer);
+        frameDocument?.removeEventListener("click", captureExport, true);
+        try {
+            frameDocument = currentDocument();
+            frameDocument.addEventListener("click", captureExport, true);
+            if (importStarted) {
+                setStatus("O OpenReel foi recarregado. Confira o vídeo no projeto antes de exportar.");
+                return;
+            }
+            const tryImport = () => {
+                const timeline = frameDocument.querySelector('[data-testid="timeline-tracks-scroll"]');
+                if (!timeline || importStarted) return;
+                importStarted = true;
+                const importDocument = frameDocument;
+                observer?.disconnect();
+                clearTimeout(timer);
+                void (async () => {
+                    try {
+                        setStatus(payload.gameplayLayout ? "Preparando composição Gameplay…" : "Carregando vídeo do clipe…");
+                        const url = payload.originalMediaUrl || payload.mediaUrl;
+                        if (new URL(url, location.href).origin !== location.origin) {
+                            throw new Error("O vídeo de origem deve ser local.");
+                        }
+                        const response = payload.gameplayLayout
+                            ? await fetch(`/api/clips/${encodeURIComponent(payload.clipId)}/gameplay-preview`, {
+                                method: "POST", headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify(payload.gameplayLayout), signal: controller.signal,
+                            })
+                            : await fetch(url, { signal: controller.signal });
+                        if (!response.ok) {
+                            const result = await response.json().catch(() => null);
+                            throw new Error(result?.error?.message || `Falha ao carregar o vídeo (${response.status}).`);
+                        }
+                        const blob = await response.blob();
+                        if (!blob.size) throw new Error("O vídeo de origem está vazio.");
+                        if (closed) return;
+                        if (currentDocument() !== importDocument || !timeline.isConnected) {
+                            throw new Error("O OpenReel foi recarregado durante a importação.");
+                        }
+                        const frameWindow = iframe.contentWindow;
+                        const extension = payload.gameplayLayout ? "mp4"
+                            : new URL(url, location.href).pathname.split(".").pop().toLowerCase();
+                        if (!["mp4", "m4v", "mov", "webm"].includes(extension)) {
+                            throw new Error("Formato de vídeo não suportado para importação.");
+                        }
+                        const file = new frameWindow.File([blob], `clip_${payload.clipId}.${extension}`, {
+                            type: blob.type || (extension === "webm" ? "video/webm" : "video/mp4"),
+                        });
+                        const transfer = new frameWindow.DataTransfer();
+                        transfer.items.add(file);
+                        const rect = timeline.getBoundingClientRect();
+                        timeline.dispatchEvent(new frameWindow.DragEvent("drop", {
+                            bubbles: true, cancelable: true, dataTransfer: transfer,
+                            clientX: rect.left, clientY: rect.top,
+                        }));
+                        setStatus("Vídeo enviado à timeline. Confirme a importação no OpenReel.");
+                    } catch (error) {
+                        if (!closed) setStatus(error.message || "Não foi possível importar o vídeo.");
+                    }
+                })();
+            };
+            observer = new MutationObserver(tryImport);
+            observer.observe(frameDocument.documentElement, { childList: true, subtree: true });
+            timer = setTimeout(() => {
+                observer.disconnect();
+                setStatus("A timeline não ficou disponível. Importe o vídeo manualmente no OpenReel.");
+            }, 30000);
+            tryImport();
+        } catch (error) {
+            setStatus(error.message || "Não foi possível acessar o OpenReel local.");
+        }
+    });
+    return container;
 }
 
 function drawVideoFrame(context, video, canvas, options) {
@@ -46,9 +232,9 @@ function drawVideoFrame(context, video, canvas, options) {
 
 function buildEditorModal() {
     const overlay = document.createElement("div");
-    overlay.className = "editor-overlay";
+    overlay.className = "official-editor-content";
     overlay.innerHTML = `
-        <section class="reel-editor-modal" role="dialog" aria-modal="true" aria-labelledby="reel-title">
+        <section class="reel-editor-modal">
             <header class="reel-toolbar">
                 <h2 id="reel-title">Editor de vídeo</h2>
                 <button class="secondary-button" type="button" data-undo disabled>Desfazer</button>
@@ -109,22 +295,24 @@ export class OpenReelAdapter {
         if (!payload?.clipId || !payload?.mediaUrl) {
             throw new TypeError("O editor de vídeo precisa de clipId e mediaUrl.");
         }
-        const bridge = globalThis.OpenReelVideo;
-        if (!payload.gameplayLayout && bridge && typeof bridge.open === "function") {
-            return bridge.open({
-                ...payload,
-                onExport: async (blob) => {
-                    if (!(blob instanceof Blob)) throw new TypeError("A ponte OpenReel deve exportar um Blob.");
-                    const saved = await uploadEditedVideo(payload.clipId, blob);
-                    payload.onSaved?.(saved);
-                    return saved;
-                },
-            });
+        const build = await fetch(OPENREEL_URL, { method: "HEAD", cache: "no-store" });
+        if (build.ok) {
+            if (!build.headers.get("content-type")?.includes("text/html")) {
+                throw new Error("O build local do OpenReel não contém um HTML válido.");
+            }
+            return openEmbeddedEditor(payload);
+        }
+        if (build.status !== 404) {
+            throw new Error(`Não foi possível verificar o build do OpenReel (${build.status}).`);
         }
 
         const overlay = buildEditorModal();
-        document.querySelector("#editor-modal-root").append(overlay);
         const find = (selector) => overlay.querySelector(selector);
+        const unmount = mountOfficialEditor(overlay, {
+            name: "Editor de vídeo (FFmpeg)", title: payload.title,
+            onSave: () => find("[data-export]").click(),
+            onClose: () => close(),
+        });
         const video = find("video");
         const form = find("form");
         const status = find(".editor-status");
@@ -179,10 +367,10 @@ export class OpenReelAdapter {
             video.removeAttribute("src");
             video.load();
             document.removeEventListener("keydown", onKeyDown);
-            overlay.remove();
+            unmount();
         };
         const onKeyDown = (event) => {
-            if (event.key === "Escape" && document.querySelector(".editor-overlay:last-of-type") === overlay) close();
+            if (event.key === "Escape" && !document.querySelector("#editor-modal-root .editor-overlay")) close();
         };
         document.addEventListener("keydown", onKeyDown);
         find("[data-close-editor]").addEventListener("click", close);

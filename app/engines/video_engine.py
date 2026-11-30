@@ -105,8 +105,9 @@ class VideoEngine:
         facecam_crop: dict | None = None, trim_start: float = 0,
         trim_end: float | None = None, overlay_text: str = "",
         vertical: bool = True, volume: float = 1, use_edited_source: bool = False,
+        temporary_output: Path | None = None,
     ) -> Path:
-        """Renderiza o vídeo local e só atualiza o clipe após o FFmpeg terminar."""
+        """Renderiza o vídeo e atualiza o clipe, exceto para uma saída temporária."""
         if (gameplay_crop is None) != (facecam_crop is None):
             raise ValueError("Informe as áreas de gameplay e câmera juntas.")
         game = normalize_crop(gameplay_crop) if gameplay_crop is not None else None
@@ -165,8 +166,11 @@ class VideoEngine:
             filters = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[base]"
         else:
             filters = "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1[base]"
-        CLIPS_EDITED_DIR.mkdir(parents=True, exist_ok=True)
-        output = (CLIPS_EDITED_DIR / f"clip_{clip_id}_{uuid.uuid4().hex}.mp4").resolve()
+        if temporary_output is None:
+            CLIPS_EDITED_DIR.mkdir(parents=True, exist_ok=True)
+            output = (CLIPS_EDITED_DIR / f"clip_{clip_id}_{uuid.uuid4().hex}.mp4").resolve()
+        else:
+            output = temporary_output
         try:
             with tempfile.TemporaryDirectory(prefix="cube-render-") as workdir:
                 if overlay_text:
@@ -193,6 +197,8 @@ class VideoEngine:
                 )
             if not output.is_file() or output.stat().st_size == 0:
                 raise VideoSourceError("O FFmpeg não gerou um vídeo válido.")
+            if temporary_output is not None:
+                return output
             with DatabaseManager() as connection:
                 if game and camera:
                     result = connection.execute(
