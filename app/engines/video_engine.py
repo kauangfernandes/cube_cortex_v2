@@ -1,0 +1,330 @@
+"""Cortes manuais e fatiamento de vídeos/VODs com FFmpeg."""
+
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import uuid
+from pathlib import Path
+from typing import TypedDict
+
+from app.database import DatabaseManager
+from config import (
+    CHUNKS_DIR, CLIPS_EDITED_DIR, CLIPS_RAW_DIR, MAX_VOD_DURATION_BEFORE_SPLIT,
+    VOD_CHUNK_SECONDS,
+)
+
+
+class Crop(TypedDict):
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+class ClipNotFoundError(LookupError):
+    """O clipe solicitado não existe mais."""
+
+
+class VideoSourceError(ValueError):
+    """O vídeo do clipe não está disponível ou autorizado."""
+
+
+def normalize_crop(crop: object) -> Crop:
+    """Valida coordenadas relativas e aceita as duas grafias de largura e altura."""
+    if not isinstance(crop, dict):
+        raise ValueError("Cada área deve conter x, y, width e height.")
+    if set(crop) == {"x", "y", "w", "h"}:
+        crop = {"x": crop["x"], "y": crop["y"], "width": crop["w"], "height": crop["h"]}
+    if set(crop) != {"x", "y", "width", "height"}:
+        raise ValueError("Cada área deve conter x, y, width e height.")
+    values = {}
+    for key in ("x", "y", "width", "height"):
+        value = crop[key]
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or value < 0 or value > 1 or not math.isfinite(value)):
+            raise ValueError("As coordenadas das áreas devem ser números entre 0 e 1.")
+        values[key] = float(value)
+    if (values["width"] <= 0 or values["height"] <= 0
+            or values["x"] + values["width"] > 1 + 1e-9
+            or values["y"] + values["height"] > 1 + 1e-9):
+        raise ValueError("As áreas devem ter tamanho positivo e estar dentro do vídeo.")
+    return Crop(x=values["x"], y=values["y"], width=values["width"], height=values["height"])
+
+
+def gameplay_split_filter(game: Crop, camera: Crop) -> str:
+    def crop_filter(area: Crop, height: int) -> str:
+        return (
+            f"crop=iw*{area['width']}:ih*{area['height']}:"
+            f"iw*{area['x']}:ih*{area['y']},setsar=1,"
+            f"scale=1080:{height}:force_original_aspect_ratio=increase,"
+            f"crop=1080:{height},setsar=1"
+        )
+
+    return (
+        "[0:v]split=2[cam_source][game_source];"
+        f"[cam_source]{crop_filter(camera, 640)}[camera];"
+        f"[game_source]{crop_filter(game, 1280)}[game];"
+        "[camera][game]vstack=inputs=2[base]"
+    )
+
+
+class VodChunk(TypedDict):
+    """Intervalo de tempo planejado para uma parte do VOD."""
+
+    part: int
+    start: float
+    end: float
+    duration: float
+
+
+class VideoEngine:
+    """Processa vídeos sem dependência de módulos de inteligência artificial."""
+
+    def compose_gameplay_split_video(
+        self, clip_id: int, gameplay_crop: dict, facecam_crop: dict,
+        trim_start: float = 0, trim_end: float | None = None, overlay_text: str = "",
+    ) -> Path:
+        """Renderiza câmera e gameplay empilhados no formato vertical."""
+        return self.render_edited_video(
+            clip_id, gameplay_crop=gameplay_crop, facecam_crop=facecam_crop,
+            trim_start=trim_start, trim_end=trim_end, overlay_text=overlay_text,
+        )
+
+    def render_edited_video(
+        self, clip_id: int, *, gameplay_crop: dict | None = None,
+        facecam_crop: dict | None = None, trim_start: float = 0,
+        trim_end: float | None = None, overlay_text: str = "",
+        vertical: bool = True, volume: float = 1, use_edited_source: bool = False,
+    ) -> Path:
+        """Renderiza o vídeo local e só atualiza o clipe após o FFmpeg terminar."""
+        if (gameplay_crop is None) != (facecam_crop is None):
+            raise ValueError("Informe as áreas de gameplay e câmera juntas.")
+        game = normalize_crop(gameplay_crop) if gameplay_crop is not None else None
+        camera = normalize_crop(facecam_crop) if facecam_crop is not None else None
+        if game and not vertical:
+            raise ValueError("O layout gameplay requer formato vertical.")
+        for value in (trim_start, volume):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or value < 0 or value > 1e9 or not math.isfinite(value)):
+                raise ValueError("Intervalo ou volume inválido.")
+        if trim_end is not None and (isinstance(trim_end, bool) or not isinstance(trim_end, (int, float))
+                                     or trim_end < 0 or trim_end > 1e9 or not math.isfinite(trim_end)):
+            raise ValueError("Intervalo ou volume inválido.")
+        if trim_start < 0 or (trim_end is not None and trim_end <= trim_start):
+            raise ValueError("O intervalo do corte é inválido.")
+        if not 0 <= volume <= 1:
+            raise ValueError("O volume deve estar entre 0 e 1.")
+        if not isinstance(overlay_text, str) or len(overlay_text) > 120 or "\x00" in overlay_text:
+            raise ValueError("O texto deve conter até 120 caracteres.")
+        if not isinstance(vertical, bool) or not isinstance(use_edited_source, bool):
+            raise ValueError("Formato ou origem de vídeo inválidos.")
+
+        with DatabaseManager() as connection:
+            clip = connection.execute(
+                "SELECT file_path, edited_video_path FROM clips WHERE id = ?", (clip_id,)
+            ).fetchone()
+        if clip is None:
+            raise ClipNotFoundError("Clipe não encontrado.")
+        source = clip["edited_video_path"] if use_edited_source else clip["file_path"]
+        if not source:
+            raise VideoSourceError("O vídeo de origem solicitado não está disponível.")
+        source_path = Path(source).resolve()
+        if not any(source_path.is_relative_to(root.resolve()) for root in (CLIPS_RAW_DIR, CLIPS_EDITED_DIR)):
+            raise VideoSourceError("O vídeo de origem não está em uma pasta autorizada.")
+        if not source_path.is_file():
+            raise VideoSourceError("O vídeo de origem não foi encontrado.")
+
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "json", str(source_path)],
+            check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        try:
+            duration = float(json.loads(probe.stdout)["format"]["duration"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise VideoSourceError("Não foi possível determinar a duração do vídeo.") from exc
+        if not math.isfinite(duration) or duration <= 0 or trim_start >= duration:
+            raise ValueError("O intervalo do corte ultrapassa a duração do vídeo.")
+        if trim_end is not None and trim_end > duration + 0.05:
+            raise ValueError("O intervalo do corte ultrapassa a duração do vídeo.")
+        end = min(trim_end, duration) if trim_end is not None else duration
+
+        if game and camera:
+            filters = gameplay_split_filter(game, camera)
+        elif vertical:
+            filters = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[base]"
+        else:
+            filters = "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1[base]"
+        CLIPS_EDITED_DIR.mkdir(parents=True, exist_ok=True)
+        output = (CLIPS_EDITED_DIR / f"clip_{clip_id}_{uuid.uuid4().hex}.mp4").resolve()
+        try:
+            with tempfile.TemporaryDirectory(prefix="cube-render-") as workdir:
+                if overlay_text:
+                    (Path(workdir) / "caption.txt").write_text(overlay_text, encoding="utf-8")
+                    font_option = ""
+                    if os.name == "nt":
+                        font = Path(os.environ.get("WINDIR", "C:\\Windows")) / "Fonts" / "arialbd.ttf"
+                        if font.is_file():
+                            shutil.copyfile(font, Path(workdir) / "font.ttf")
+                            font_option = "fontfile=font.ttf:"
+                    filters += (f";[base]drawtext={font_option}textfile=caption.txt:expansion=none:"
+                                "fontsize=49:fontcolor=white:borderw=5:bordercolor=black:"
+                                "x=(w-text_w)/2:y=h*0.92-text_h[out]")
+                else:
+                    filters += ";[base]null[out]"
+                subprocess.run(
+                    ["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", str(trim_start),
+                     "-i", str(source_path), "-t", str(end - trim_start), "-filter_complex", filters,
+                     "-map", "[out]", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast",
+                     "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                     "-af", f"volume={volume}", "-movflags", "+faststart", str(output)],
+                    cwd=workdir, check=True, capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=max(120, (end - trim_start) * 30),
+                )
+            if not output.is_file() or output.stat().st_size == 0:
+                raise VideoSourceError("O FFmpeg não gerou um vídeo válido.")
+            with DatabaseManager() as connection:
+                if game and camera:
+                    result = connection.execute(
+                        "UPDATE clips SET edited_video_path = ?, status = 'edited', "
+                        "gameplay_crop_json = ?, facecam_crop_json = ? WHERE id = ?",
+                        (str(output), json.dumps(game), json.dumps(camera), clip_id),
+                    )
+                else:
+                    result = connection.execute(
+                        "UPDATE clips SET edited_video_path = ?, status = 'edited' WHERE id = ?",
+                        (str(output), clip_id),
+                    )
+                if result.rowcount == 0:
+                    raise ClipNotFoundError("Clipe não encontrado.")
+        except (OSError, sqlite3.Error, subprocess.SubprocessError, VideoSourceError, ClipNotFoundError):
+            output.unlink(missing_ok=True)
+            raise
+        return output
+
+    def plan_vod_chunks(self, duration_seconds: int) -> list[VodChunk]:
+        """Planeja partes iguais quando um VOD excede o limite configurado."""
+        if duration_seconds < 0:
+            raise ValueError("A duração do VOD não pode ser negativa.")
+        if duration_seconds <= MAX_VOD_DURATION_BEFORE_SPLIT:
+            return []
+
+        num_parts = math.ceil(duration_seconds / VOD_CHUNK_SECONDS)
+        part_duration = duration_seconds / num_parts
+        return [
+            {
+                "part": part,
+                "start": (part - 1) * part_duration,
+                "end": part * part_duration,
+                "duration": part_duration,
+            }
+            for part in range(1, num_parts + 1)
+        ]
+
+    def split_video_file(self, input_path: Path, duration_seconds: int) -> list[Path]:
+        """Divide um VOD longo em arquivos sem recodificar o vídeo."""
+        chunks = self.plan_vod_chunks(duration_seconds)
+        if not chunks:
+            return [input_path]
+        if not input_path.is_file():
+            raise FileNotFoundError(f"Arquivo de vídeo não encontrado: {input_path}")
+
+        CHUNKS_DIR.mkdir(parents=True, exist_ok=True)
+        output_paths: list[Path] = []
+        suffix = input_path.suffix or ".mp4"
+        for chunk in chunks:
+            output_path = CHUNKS_DIR / f"{input_path.stem}_part_{chunk['part']:03d}{suffix}"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-ss",
+                    str(chunk["start"]),
+                    "-i",
+                    str(input_path),
+                    "-t",
+                    str(chunk["duration"]),
+                    "-c",
+                    "copy",
+                    str(output_path),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            output_paths.append(output_path)
+        return output_paths
+
+    def create_manual_clip(
+        self,
+        source_url: str,
+        source_type: str,
+        title: str,
+        start_sec: int,
+        end_sec: int,
+        channel_id: int | None = None,
+    ) -> dict[str, int | str | float]:
+        """Gera um corte via FFmpeg e registra-o como capturado no SQLite."""
+        if source_type not in {"live", "vod"}:
+            raise ValueError("source_type deve ser 'live' ou 'vod'.")
+        if not source_url.strip():
+            raise ValueError("source_url não pode estar vazio.")
+        if start_sec < 0 or end_sec <= start_sec:
+            raise ValueError("O intervalo do corte é inválido.")
+
+        CLIPS_RAW_DIR.mkdir(parents=True, exist_ok=True)
+        safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "_", title.strip()).strip("_") or "clip"
+        output_path = CLIPS_RAW_DIR / f"{safe_title[:60]}_{uuid.uuid4().hex[:8]}.mp4"
+        duration = end_sec - start_sec
+
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                str(start_sec),
+                "-i",
+                source_url,
+                "-t",
+                str(duration),
+                "-c",
+                "copy",
+                str(output_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        with DatabaseManager() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO clips (
+                    channel_id, source_type, source_url, title, file_path,
+                    duration_seconds, status
+                ) VALUES (?, ?, ?, ?, ?, ?, 'captured')
+                """,
+                (
+                    channel_id,
+                    source_type,
+                    source_url,
+                    title,
+                    str(output_path),
+                    duration,
+                ),
+            )
+            clip_id = int(cursor.lastrowid)
+
+        return {
+            "id": clip_id,
+            "source_type": source_type,
+            "title": title,
+            "file_path": str(output_path),
+            "duration_seconds": duration,
+            "status": "captured",
+        }
