@@ -240,38 +240,36 @@ class AutoEditorService:
     def _detect_face(source: Path, start: float, end: float, warnings: list[str]) -> float | None:
         try:
             import cv2
-        except (ImportError, OSError) as exc:
-            logger.warning("OpenCV indisponível para a autoedição: %s", exc)
-            warnings.append("Detecção facial indisponível; usado fundo desfocado.")
-            return None
-        capture = None
-        try:
+            if not hasattr(cv2, "CascadeClassifier") or not hasattr(cv2, "data"):
+                logger.warning("OpenCV incompleto para a detecção facial.")
+                warnings.append("Detecção facial indisponível; usado fundo desfocado.")
+                return None
             capture = cv2.VideoCapture(str(source))
-            if not capture.isOpened():
-                raise OSError("Não foi possível abrir o vídeo com OpenCV.")
-            classifier = cv2.CascadeClassifier(str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
-            if classifier.empty():
-                raise OSError("Classificador facial do OpenCV indisponível.")
-            largest = None
-            for timestamp in (start, (start + end) / 2, max(start, end - 0.1)):
-                capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000)
-                ok, frame = capture.read()
-                if not ok:
-                    continue
-                for x, _y, width, height in classifier.detectMultiScale(
-                    cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), scaleFactor=1.1, minNeighbors=5,
-                ):
-                    area = int(width) * int(height)
-                    if largest is None or area > largest[0]:
-                        largest = (area, (float(x) + float(width) / 2) / frame.shape[1])
-            return largest[1] if largest else None
-        except (OSError, cv2.error) as exc:
+            try:
+                if not capture.isOpened():
+                    raise OSError("Não foi possível abrir o vídeo com OpenCV.")
+                classifier = cv2.CascadeClassifier(str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
+                if classifier.empty():
+                    raise OSError("Classificador facial do OpenCV indisponível.")
+                largest = None
+                for timestamp in (start, (start + end) / 2, max(start, end - 0.1)):
+                    capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000)
+                    ok, frame = capture.read()
+                    if not ok:
+                        continue
+                    for x, _y, width, height in classifier.detectMultiScale(
+                        cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), scaleFactor=1.1, minNeighbors=5,
+                    ):
+                        area = int(width) * int(height)
+                        if largest is None or area > largest[0]:
+                            largest = (area, (float(x) + float(width) / 2) / frame.shape[1])
+                return largest[1] if largest else None
+            finally:
+                capture.release()
+        except Exception as exc:
             logger.warning("Detecção facial indisponível: %s", exc)
             warnings.append("Detecção facial indisponível; usado fundo desfocado.")
             return None
-        finally:
-            if capture is not None:
-                capture.release()
 
     @staticmethod
     def _make_subtitles(source: Path, start: float, end: float, directory: Path, warnings: list[str]) -> bool:

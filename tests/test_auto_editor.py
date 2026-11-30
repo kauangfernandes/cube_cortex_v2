@@ -4,6 +4,7 @@ import builtins
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import types
@@ -14,6 +15,35 @@ from unittest.mock import patch
 from app.services import auto_editor
 from app.services.live_watch_worker import LiveWatchWorker
 from tests import test_gameplay_render
+
+
+class FaceDetectionFallbackTests(unittest.TestCase):
+    def test_incomplete_or_failing_opencv_returns_warning(self) -> None:
+        class Capture:
+            def isOpened(self):
+                return True
+
+            def release(self):
+                pass
+
+        def broken_classifier(_path):
+            raise RuntimeError("classificador indisponível")
+
+        cases = (
+            types.SimpleNamespace(data=types.SimpleNamespace(haarcascades=".")),
+            types.SimpleNamespace(CascadeClassifier=broken_classifier),
+            types.SimpleNamespace(
+                data=types.SimpleNamespace(haarcascades="."),
+                CascadeClassifier=broken_classifier,
+                VideoCapture=lambda _path: Capture(),
+            ),
+        )
+        for cv2 in cases:
+            with self.subTest(cv2=cv2), patch.dict(sys.modules, {"cv2": cv2}):
+                warnings = []
+                result = auto_editor.AutoEditorService._detect_face(Path("video.mp4"), 0, 1, warnings)
+                self.assertIsNone(result)
+                self.assertEqual(warnings, ["Detecção facial indisponível; usado fundo desfocado."])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg e ffprobe necessários")
@@ -211,6 +241,24 @@ class AutoEditorTests(unittest.TestCase):
         self.assertTrue(any("Detecção facial" in warning for warning in warnings))
         self.assertTrue(any("Transcrição" in warning for warning in warnings))
         self.assertEqual(response.json["data"]["clip"]["status"], "edited")
+
+    def test_incomplete_opencv_still_renders_vertical_video(self) -> None:
+        with self.fixture.factory() as connection:
+            connection.execute("UPDATE app_settings SET value = '1' WHERE key = 'ai_enabled'")
+        incomplete_cv2 = types.SimpleNamespace(data=types.SimpleNamespace(haarcascades="."))
+        with patch.dict(sys.modules, {"cv2": incomplete_cv2}), \
+                patch("app.services.ai_manager.AIManager.get_whisper_model", side_effect=RuntimeError("modelo indisponível")):
+            response = self.fixture.client.post(f"/api/clips/{self.fixture.clip_id}/auto-edit", json={})
+        self.assertEqual(response.status_code, 200, response.json)
+        clip = response.json["data"]["clip"]
+        self.assertIn("Detecção facial indisponível; usado fundo desfocado.", clip["auto_edit_warnings"])
+        self.assertEqual(clip["status"], "edited")
+        with self.fixture.factory() as connection:
+            path = connection.execute(
+                "SELECT edited_video_path FROM clips WHERE id = ?", (self.fixture.clip_id,)
+            ).fetchone()[0]
+        video = next(item for item in self._probe(path)["streams"] if item["codec_type"] == "video")
+        self.assertEqual((video["width"], video["height"]), (1080, 1920))
 
     def test_invalid_clip_and_overlapping_edit_are_explicit(self) -> None:
         self.assertEqual(self.fixture.client.post("/api/clips/999/auto-edit", json={}).status_code, 404)
