@@ -1,0 +1,386 @@
+"""Endpoints JSON do estúdio para busca de mídia e cortes manuais."""
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+from typing import Any
+from urllib.parse import quote, urlparse
+
+from flask import Blueprint, Response, jsonify, request
+
+from app.database import DatabaseManager
+from app.engines.live_engine import LiveEngine
+from app.engines.video_engine import VideoEngine
+from app.providers import MediaContext, ProviderRegistry
+from app.services.ai_manager import AIManager
+from app.routes.clips_routes import _clip_rows, _serialize_clip
+from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, THUMBS_DIR
+
+studio_bp = Blueprint("studio", __name__)
+_provider_registry = ProviderRegistry()
+_live_engine = LiveEngine()
+_video_engine = VideoEngine()
+_ai_manager = AIManager()
+
+
+@studio_bp.get("/api/studio/live-watch/status")
+def live_watch_status() -> tuple[Response, int]:
+    """Retorna cortes, transcrição e sinais do chat da sessão atual."""
+    try:
+        data = _live_engine.status()
+        entries = [data, *data["active_streams"]]
+        ids = {int(clip["id"]) for entry in entries for clip in entry["clips"]}
+        clips = {}
+        if ids:
+            placeholders = ",".join("?" for _ in ids)
+            with DatabaseManager() as connection:
+                rows = _clip_rows(connection, f"WHERE c.id IN ({placeholders})", tuple(ids))
+            clips = {int(row["id"]): _serialize_clip(row) for row in rows}
+        for entry in entries:
+            entry["clips"] = [clips[clip["id"]] for clip in entry["clips"] if clip["id"] in clips]
+        return jsonify({"status": "ok", "data": data}), 200
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        return _error(f"Não foi possível consultar os clipes da vigilância: {exc}", 500, "clip_status_error")
+
+
+@studio_bp.post("/api/studio/live-watch/streams/<path:channel_key>/focus")
+def focus_live_stream(channel_key: str) -> tuple[Response, int]:
+    try:
+        _live_engine.focus_stream(channel_key)
+        return live_watch_status()
+    except ValueError as exc:
+        return _error(str(exc), 404, "stream_not_found")
+
+
+@studio_bp.delete("/api/studio/live-watch/streams/<path:channel_key>")
+def remove_live_stream(channel_key: str) -> tuple[Response, int]:
+    try:
+        _live_engine.remove_stream(channel_key)
+        return live_watch_status()
+    except ValueError as exc:
+        return _error(str(exc), 404, "stream_not_found")
+
+
+@studio_bp.get("/api/studio/live-watch/chat/stream")
+def live_watch_chat_stream() -> Response | tuple[Response, int]:
+    """Envia alterações do chat imediatamente e mantém a conexão ativa."""
+    channel_key = request.args.get("channel_key")
+    worker = _live_engine.get_stream_worker(channel_key) if channel_key else _live_engine.watch_worker
+    if worker is None:
+        return _error("Transmissão não encontrada.", 404, "stream_not_found")
+
+    def events():
+        revision = -1
+        while not channel_key or _live_engine.get_stream_worker(channel_key) is worker:
+            revision = worker.wait_for_chat_update(revision)
+            if channel_key and _live_engine.get_stream_worker(channel_key) is not worker:
+                break
+            yield f"data: {json.dumps(worker.chat_status(), ensure_ascii=False)}\n\n"
+
+    return Response(
+        events(), mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _error(message: str, status_code: int, code: str) -> tuple[Response, int]:
+    """Monta o formato comum de erro das rotas do estúdio."""
+    return jsonify({"status": "error", "error": {"code": code, "message": message}}), status_code
+
+
+@studio_bp.post("/api/studio/search")
+def search_media() -> tuple[Response, int]:
+    """Resolve uma mídia, atualiza o canal local e planeja VODs longos."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("query"), str):
+        return _error("Informe query como texto no JSON.", 400, "invalid_request")
+    query = payload["query"].strip()
+    if not query:
+        return _error("A consulta não pode estar vazia.", 400, "invalid_request")
+
+    try:
+        context = _provider_registry.resolve(query)
+        with DatabaseManager() as connection:
+            channel_id = _save_channel(connection, context)
+            channels = _list_channels(connection)
+        _live_engine.add_or_focus_stream(context, channel_id)
+        chunks = (
+            _video_engine.plan_vod_chunks(context.duration_seconds)
+            if context.content_type == "vod"
+            else []
+        )
+        return jsonify(
+            {
+                "status": "ok",
+                "data": {
+                    "context": asdict(context),
+                    "channel_id": channel_id,
+                    "channels": channels,
+                    "chunks": chunks,
+                },
+            }
+        ), 200
+    except ValueError as exc:
+        return _error(str(exc), 400, "unsupported_query")
+    except Exception as exc:
+        return _error(f"Não foi possível resolver a mídia: {exc}", 502, "provider_error")
+
+
+@studio_bp.get("/api/studio/channels")
+def list_channels() -> tuple[Response, int]:
+    """Lista os canais pesquisados salvos."""
+    try:
+        with DatabaseManager() as connection:
+            channels = _list_channels(connection)
+        return jsonify({"status": "ok", "data": {"channels": channels}}), 200
+    except sqlite3.Error as exc:
+        return _error(f"Não foi possível consultar os canais: {exc}", 500, "database_error")
+
+
+@studio_bp.delete("/api/studio/channels/<int:channel_id>")
+def delete_channel(channel_id: int) -> tuple[Response, int]:
+    """Remove o canal preservando os clipes vinculados."""
+    try:
+        if _live_engine.has_channel(channel_id):
+            return _error("Feche a live antes de remover o canal pesquisado.", 409, "stream_active")
+        with DatabaseManager() as connection:
+            cursor = connection.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+            if cursor.rowcount == 0:
+                return _error("Canal não encontrado.", 404, "channel_not_found")
+        return jsonify({"ok": True}), 200
+    except sqlite3.Error as exc:
+        return _error(f"Não foi possível remover o canal: {exc}", 500, "database_error")
+
+
+@studio_bp.post("/api/studio/clip/manual")
+def create_manual_clip() -> tuple[Response, int]:
+    """Gera e registra um trecho manual sem utilizar IA."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("O corpo da requisição deve ser um objeto JSON.", 400, "invalid_request")
+
+    required_text = ("source_url", "source_type", "title")
+    if any(not isinstance(payload.get(key), str) for key in required_text):
+        return _error("source_url, source_type e title devem ser textos.", 400, "invalid_request")
+    try:
+        start_sec = _integer(payload.get("start_sec"), "start_sec")
+        end_sec = _integer(payload.get("end_sec"), "end_sec")
+        channel_id_value = payload.get("channel_id")
+        channel_id = (
+            None if channel_id_value is None else _integer(channel_id_value, "channel_id")
+        )
+        if payload["source_type"] == "live":
+            context = _live_engine.active_context
+            if context is None or payload["source_url"] != context.stream_or_video_url:
+                return _error("A transmissão selecionada não está ativa.", 409, "live_not_active")
+            if start_sec < 0 or end_sec <= start_sec:
+                raise ValueError("O intervalo do corte é inválido.")
+            clip = _live_engine.capture_live_instant_clip(end_sec - start_sec, payload["title"])
+        else:
+            clip = _video_engine.create_manual_clip(
+                source_url=payload["source_url"],
+                source_type=payload["source_type"],
+                title=payload["title"],
+                start_sec=start_sec,
+                end_sec=end_sec,
+                channel_id=channel_id,
+            )
+        with DatabaseManager() as connection:
+            rows = _clip_rows(connection, "WHERE c.id = ?", (clip["id"],))
+        if not rows:
+            raise RuntimeError("O corte criado não foi encontrado no banco.")
+        return jsonify({"status": "ok", "data": _serialize_clip(rows[0])}), 201
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_request")
+    except FileNotFoundError as exc:
+        return _error(str(exc), 503, "ffmpeg_unavailable")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return _error("Falha ao capturar ou processar a mídia.", 502, "capture_error")
+    except Exception as exc:
+        return _error(f"Não foi possível gerar o corte: {exc}", 500, "clip_error")
+
+
+@studio_bp.post("/api/studio/highlights/analyze")
+def analyze_clip_highlights() -> tuple[Response, int]:
+    """Analisa destaques de um clipe local já registrado."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("O corpo da requisição deve ser um objeto JSON.", 400, "invalid_request")
+    try:
+        clip_id = _integer(payload.get("clip_id"), "clip_id")
+        if clip_id < 1:
+            raise ValueError("clip_id deve ser um inteiro positivo.")
+        profile = payload.get("profile", "auto")
+        if not isinstance(profile, str):
+            raise ValueError("profile deve ser texto.")
+        if not _ai_manager.is_enabled():
+            return _error("Ative a IA para analisar destaques.", 409, "ai_disabled")
+
+        with DatabaseManager() as connection:
+            clip = connection.execute(
+                "SELECT COALESCE(edited_video_path, file_path) AS file_path FROM clips WHERE id = ?", (clip_id,)
+            ).fetchone()
+        if clip is None:
+            return _error("Clipe não encontrado.", 404, "clip_not_found")
+        file_path = Path(clip["file_path"]) if clip["file_path"] else None
+        if file_path is None or not file_path.is_file():
+            return _error("O clipe não possui um arquivo local válido.", 422, "media_unavailable")
+
+        suggestions = _ai_manager.analyze_highlights(file_path, profile=profile)
+        return jsonify(
+            {
+                "status": "ok",
+                "data": {"clip_id": clip_id, "suggestions": suggestions},
+            }
+        ), 200
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_request")
+    except Exception as exc:
+        return _error(f"Não foi possível analisar os destaques: {exc}", 500, "analysis_error")
+
+
+@studio_bp.post("/api/studio/clips/<int:clip_id>/cuts")
+def create_clip_from_highlight(clip_id: int) -> tuple[Response, int]:
+    """Cria um corte sugerido a partir do arquivo local de um clipe existente."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("O corpo da requisição deve ser um objeto JSON.", 400, "invalid_request")
+    try:
+        start_sec = _integer(payload.get("start_sec"), "start_sec")
+        end_sec = _integer(payload.get("end_sec"), "end_sec")
+        with DatabaseManager() as connection:
+            clip = connection.execute(
+                """
+                SELECT source_type, title, COALESCE(edited_video_path, file_path) AS file_path, channel_id
+                FROM clips WHERE id = ?
+                """,
+                (clip_id,),
+            ).fetchone()
+        if clip is None:
+            return _error("Clipe não encontrado.", 404, "clip_not_found")
+        if not clip["file_path"]:
+            return _error("O clipe não possui um arquivo local.", 422, "media_unavailable")
+
+        source_path = Path(clip["file_path"]).resolve()
+        allowed_roots = (
+            CLIPS_RAW_DIR.resolve(),
+            CLIPS_EDITED_DIR.resolve(),
+            THUMBS_DIR.resolve(),
+        )
+        if not any(source_path.is_relative_to(root) for root in allowed_roots):
+            return _error("O caminho do clipe não é permitido.", 403, "invalid_media_path")
+        if not source_path.is_file():
+            return _error("O arquivo local do clipe não existe.", 422, "media_unavailable")
+
+        result = _video_engine.create_manual_clip(
+            source_url=str(source_path),
+            source_type=str(clip["source_type"]),
+            title=str(payload.get("title") or clip["title"] or "Corte automático"),
+            start_sec=start_sec,
+            end_sec=end_sec,
+            channel_id=clip["channel_id"],
+        )
+        with DatabaseManager() as connection:
+            rows = _clip_rows(connection, "WHERE c.id = ?", (result["id"],))
+        if not rows:
+            raise RuntimeError("O corte criado não foi encontrado no banco.")
+        return jsonify({"status": "ok", "data": _serialize_clip(rows[0])}), 201
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_request")
+    except Exception as exc:
+        return _error(f"Não foi possível criar o corte: {exc}", 500, "clip_error")
+
+
+def _integer(value: Any, field: str) -> int:
+    """Valida um campo inteiro do JSON, sem aceitar booleanos."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field} deve ser um número inteiro.")
+    return value
+
+
+def _list_channels(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = connection.execute(
+        """
+        SELECT id, platform, channel_name, channel_handle, channel_url, avatar_url
+        FROM channels
+        ORDER BY last_checked_at DESC, id DESC
+        """
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _channel_url(context: MediaContext) -> str:
+    for key in ("channel_url", "uploader_url"):
+        value = context.raw_metadata.get(key)
+        if isinstance(value, str):
+            try:
+                parsed = urlparse(value)
+            except ValueError:
+                continue
+            if parsed.scheme in {"http", "https"} and parsed.netloc:
+                return value
+
+    handle = context.channel_handle.lstrip("@")
+    if handle:
+        handle = quote(handle, safe="")
+        if context.platform == "youtube":
+            path = f"channel/{handle}" if handle.startswith("UC") else f"@{handle}"
+            return f"https://www.youtube.com/{path}"
+        if context.platform == "tiktok":
+            return f"https://www.tiktok.com/@{handle}"
+        domains = {
+            "twitch": "www.twitch.tv",
+            "instagram": "www.instagram.com",
+            "kick": "kick.com",
+        }
+        if context.platform in domains:
+            return f"https://{domains[context.platform]}/{handle}"
+    return str(context.raw_metadata.get("webpage_url") or context.stream_or_video_url)
+
+
+def _save_channel(connection: sqlite3.Connection, context: MediaContext) -> int:
+    """Insere ou atualiza o canal e devolve seu identificador."""
+    channel_url = _channel_url(context)
+    existing = connection.execute(
+        """
+        SELECT id FROM channels
+        WHERE platform = ?
+          AND ((channel_handle <> '' AND channel_handle = ?)
+               OR channel_url = ? OR channel_url = ?)
+        ORDER BY id LIMIT 1
+        """,
+        (context.platform, context.channel_handle, channel_url, context.stream_or_video_url),
+    ).fetchone()
+    values = (
+        channel_url,
+        context.channel_handle,
+        context.channel_name,
+        context.avatar_url,
+        int(context.is_live),
+        context.stream_or_video_url if context.is_live else None,
+    )
+    if existing is None:
+        cursor = connection.execute(
+            """
+            INSERT INTO channels (
+                platform, channel_url, channel_handle, channel_name, avatar_url,
+                is_live, current_stream_url, last_checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """,
+            (context.platform, *values),
+        )
+        return int(cursor.lastrowid)
+
+    channel_id = int(existing["id"])
+    connection.execute(
+        """
+        UPDATE channels
+        SET channel_url = ?, channel_handle = ?, channel_name = ?, avatar_url = ?,
+            is_live = ?, current_stream_url = ?, last_checked_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (*values, channel_id),
+    )
+    return channel_id
