@@ -1,0 +1,253 @@
+export class PlayerAdapter {
+    static get container() {
+        const container = document.querySelector("#studio-player-container");
+        if (!container) {
+            throw new Error("O container do player não foi encontrado.");
+        }
+        return container;
+    }
+
+    static mount(context, container = this.container, channelKey = null) {
+        this.clear(container);
+        const sourceUrl = String(context.stream_or_video_url || "").trim();
+        if (!sourceUrl && !context.is_live) return;
+
+        const platform = String(context.platform || "").toLowerCase();
+        const hasYoutubeMediaId = platform === "youtube" && this.youtubeMediaId(context);
+        const isDirectVideo = sourceUrl && this.isDirectVideo(sourceUrl, context);
+        if (
+            context.content_type === "channel"
+            && !context.is_live
+            && platform !== "kick"
+            && !hasYoutubeMediaId
+            && !isDirectVideo
+        ) {
+            return;
+        }
+
+        if (platform === "youtube") {
+            const mediaId = this.youtubeMediaId(context);
+            if (mediaId) {
+                this.appendIframe(
+                    `https://www.youtube.com/embed/${mediaId}?autoplay=1&mute=1&rel=0`,
+                    context.title || "YouTube video player",
+                    "autoplay; encrypted-media; picture-in-picture",
+                    container,
+                );
+                return;
+            }
+        }
+
+        if (platform === "twitch") {
+            const mediaId = String(context.media_id || "").trim();
+            const params = new URLSearchParams({
+                parent: window.location.hostname,
+                autoplay: "true",
+                muted: "true",
+            });
+            if (context.content_type === "vod" && mediaId) {
+                params.set("video", mediaId);
+            } else {
+                const channel = this.twitchChannel(context);
+                if (channel) {
+                    params.set("channel", channel);
+                } else {
+                    this.appendPreview(context, sourceUrl, container);
+                    return;
+                }
+            }
+            this.appendIframe(
+                `https://player.twitch.tv/?${params.toString()}`,
+                context.title || "Twitch player",
+                "autoplay; encrypted-media; picture-in-picture",
+                container,
+            );
+            return;
+        }
+
+        if (platform === "kick") {
+            const channel = String(context.channel_handle || "").trim().replace(/^@/, "");
+            if (!channel) {
+                this.appendPreview(context, sourceUrl, container);
+                return;
+            }
+            const params = new URLSearchParams({ autoplay: "true", muted: "true" });
+            this.appendIframe(
+                `https://player.kick.com/${encodeURIComponent(channel)}?${params.toString()}`,
+                context.title || "Kick player",
+                "autoplay; fullscreen; picture-in-picture",
+                container,
+            );
+            return;
+        }
+
+        if (this.isDirectVideo(sourceUrl, context)) {
+            const video = document.createElement("video");
+            video.className = "player-media";
+            video.controls = true;
+            video.autoplay = true;
+            video.muted = true;
+            video.playsInline = true;
+            video.preload = "metadata";
+            video.setAttribute("muted", "");
+            video.addEventListener("loadedmetadata", () => {
+                if (!video.isConnected) return;
+                window.dispatchEvent(new CustomEvent("cube:player-metadata", {
+                    detail: { duration: video.duration, channelKey },
+                }));
+            }, { once: true });
+            video.addEventListener("error", () => {
+                if (!video.isConnected) return;
+                window.dispatchEvent(new CustomEvent("cube:player-error", { detail: { channelKey } }));
+            }, { once: true });
+            video.src = sourceUrl;
+            const thumbnail = this.thumbnail(context);
+            if (thumbnail) video.poster = thumbnail;
+            container.append(video);
+            this.showPlayer();
+            return;
+        }
+
+        this.appendPreview(context, sourceUrl, container);
+    }
+
+    static clear(container = this.container) {
+        container.replaceChildren();
+        if (container === this.container) {
+            document.querySelector("#player-frame").classList.remove("has-video");
+        }
+    }
+
+    static youtubeMediaId(context) {
+        const validId = (value) => /^[A-Za-z0-9_-]{11}$/.test(value);
+        const mediaId = String(context.media_id || "").trim();
+        if (validId(mediaId)) return mediaId;
+
+        const sourceUrl = String(context.stream_or_video_url || "").trim();
+        const webpageUrl = String(
+            context.raw_metadata?.webpage_url || context.raw_metadata?.original_url || "",
+        ).trim();
+        return this.extractYoutubeId(sourceUrl) || this.extractYoutubeId(webpageUrl);
+    }
+
+    static extractYoutubeId(value) {
+        const validId = (candidate) => /^[A-Za-z0-9_-]{11}$/.test(candidate);
+        if (validId(value)) return value;
+        try {
+            const url = new URL(value, window.location.href);
+            const hostname = url.hostname.toLowerCase();
+            const segments = url.pathname.split("/").filter(Boolean);
+            let candidate = "";
+            if (hostname === "youtu.be" || hostname === "www.youtu.be") {
+                candidate = segments[0] || "";
+            } else if (url.pathname === "/watch") {
+                candidate = url.searchParams.get("v") || "";
+            } else {
+                const mediaRoute = segments.findIndex((part) =>
+                    ["live", "shorts", "embed", "v"].includes(part.toLowerCase()),
+                );
+                if (mediaRoute >= 0) candidate = segments[mediaRoute + 1] || "";
+            }
+            return validId(candidate) ? candidate : "";
+        } catch {
+            return "";
+        }
+    }
+
+    static twitchChannel(context) {
+        const rawMetadata = context.raw_metadata || {};
+        const handle = String(
+            context.channel_handle || rawMetadata.uploader_id || context.channel_name || "",
+        ).trim().replace(/^@/, "");
+        if (handle) return handle;
+        const webpageUrl = String(rawMetadata.webpage_url || rawMetadata.original_url || "");
+        try {
+            const path = new URL(webpageUrl, window.location.href).pathname;
+            const channel = path.split("/").filter(Boolean)[0] || "";
+            return channel.toLowerCase() === "videos" ? "" : channel;
+        } catch {
+            return "";
+        }
+    }
+
+    static isDirectVideo(sourceUrl, context) {
+        const extension = String(context.raw_metadata?.ext || "").toLowerCase();
+        if (["mp4", "webm", "m4v", "mov", "m3u8"].includes(extension)) return true;
+        try {
+            const pathname = new URL(sourceUrl, window.location.href).pathname.toLowerCase();
+            return /\/media\//.test(pathname)
+                || /\.(mp4|webm|m4v|mov|m3u8)$/.test(pathname);
+        } catch {
+            return false;
+        }
+    }
+
+    static thumbnail(context) {
+        return String(
+            context.thumbnail_url
+                || context.avatar_url
+                || context.raw_metadata?.thumbnail
+                || "",
+        ).trim();
+    }
+
+    static appendIframe(
+        sourceUrl,
+        title,
+        allow = "autoplay; encrypted-media; picture-in-picture",
+        container = this.container,
+    ) {
+        const iframe = document.createElement("iframe");
+        iframe.className = "player-media";
+        iframe.src = sourceUrl;
+        iframe.title = title;
+        iframe.allow = allow;
+        iframe.allowFullscreen = true;
+        iframe.setAttribute("frameborder", "0");
+        container.append(iframe);
+        this.showPlayer();
+    }
+
+    static appendPreview(context, sourceUrl, container = this.container) {
+        const card = document.createElement("div");
+        card.className = "player-preview-card";
+        const thumbnail = this.thumbnail(context);
+        if (thumbnail) {
+            const image = document.createElement("img");
+            image.src = thumbnail;
+            image.alt = "";
+            card.append(image);
+        }
+
+        const content = document.createElement("div");
+        content.className = "player-preview-content";
+        const title = document.createElement("strong");
+        title.textContent = context.title || "Prévia da transmissão";
+        const message = document.createElement("span");
+        message.textContent = "A plataforma não permite reprodução incorporada. Abra o conteúdo original.";
+        content.append(title, message);
+
+        const originalUrl = String(
+            context.raw_metadata?.webpage_url
+                || context.raw_metadata?.original_url
+                || sourceUrl,
+        ).trim();
+        if (originalUrl) {
+            const link = document.createElement("a");
+            link.href = originalUrl;
+            if (link.protocol === "http:" || link.protocol === "https:") {
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.textContent = "Abrir transmissão original";
+                content.append(link);
+            }
+        }
+        card.append(content);
+        container.append(card);
+        this.showPlayer();
+    }
+
+    static showPlayer() {
+        document.querySelector("#player-frame").classList.add("has-video");
+    }
+}

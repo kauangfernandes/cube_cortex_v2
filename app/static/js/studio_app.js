@@ -1,0 +1,1755 @@
+import { initializeHashtagAnalyzer } from "./hashtag_ui.js";
+import { initializeTelemetry } from "./telemetry_ui.js";
+import { PlayerAdapter } from "./player_adapter.js";
+import { editorRegistry } from "./editors/editor_registry.js";
+import { filerobotAdapter } from "./editors/filerobot_adapter.js";
+import { konvaAdapter } from "./editors/konva_adapter.js";
+import { openReelAdapter } from "./editors/openreel_adapter.js";
+import { gameplayPreEditor } from "./editors/gameplay_preeditor.js";
+import { ToastNotifier } from "./toast_notifier.js";
+
+const state = {
+    activeContext: null,
+    activeChannelId: null,
+    activeClips: [],
+    activeClipsCount: 0,
+    analyzedClip: null,
+    suggestions: [],
+    aiEnabled: false,
+    connections: [],
+    clipPlatformFilters: { captured: "", edited: "" },
+    clipChannelFilters: { captured: "", edited: "" },
+    recentChannels: [],
+    liveWatchChatWarning: "",
+    chatEnabled: false,
+    liveTranscript: [],
+    recentMessages: [],
+    chatSpikes: [],
+    activeStreams: [],
+    focusedKey: null,
+    viewingExternal: false,
+    streamGrid: false,
+};
+
+const pendingChannelDeletions = new Set();
+const pendingAutoEdits = new Set();
+const knownClipIds = new Set();
+const clipCarousels = new Map();
+let clipCarouselObserver = null;
+const clipLibraryRevisions = { captured: 0, edited: 0 };
+let recentChannelsRevision = 0;
+let liveWatchTimer = null;
+let liveWatchError = "";
+let chatStream = null;
+let chatStreamContext = null;
+let chatStreamRevision = 0;
+let streamStatusRevision = 0;
+let activeClipsRevision = 0;
+let streamMutation = false;
+
+function updateChatStream() {
+    const key = state.chatEnabled && state.activeContext?.is_live && !state.viewingExternal
+        ? state.focusedKey : null;
+    if (key === chatStreamContext) return;
+    if (chatStream) chatStream.close();
+    chatStream = null;
+    chatStreamContext = key;
+    chatStreamRevision += 1;
+    if (!key) return;
+    const stream = new EventSource(`/api/studio/live-watch/chat/stream?channel_key=${encodeURIComponent(key)}`);
+    chatStream = stream;
+    let warned = false;
+    stream.onmessage = (event) => {
+        if (chatStream !== stream) return;
+        try {
+            const data = JSON.parse(event.data);
+            chatStreamRevision += 1;
+            state.recentMessages = data.recent_messages;
+            state.chatSpikes = data.spikes;
+            state.liveWatchChatWarning = data.chat_warning || "";
+            warned = false;
+            renderLivePanels();
+        } catch (error) {
+            console.error("Mensagem inválida no fluxo do chat:", error);
+        }
+    };
+    stream.onerror = () => {
+        if (chatStream === stream && !streamMutation && !warned) {
+            warned = true;
+            showToast("Chat em tempo real indisponível; usando atualização periódica.", "error");
+        }
+    };
+}
+
+function updateLiveWatchPolling() {
+    if (liveWatchTimer !== null) return;
+    void refreshStreamStatus();
+    liveWatchTimer = window.setInterval(() => void refreshStreamStatus(), 5_000);
+}
+
+editorRegistry.register("video", openReelAdapter);
+editorRegistry.register("konva", konvaAdapter);
+editorRegistry.register("filerobot", filerobotAdapter);
+editorRegistry.setImageEditor("konva");
+
+function showToast(message, type = "success") {
+    ToastNotifier.show({ message, type });
+}
+
+function notifyNewClips(clips) {
+    let count = 0;
+    for (const clip of clips) {
+        const id = String(clip.id);
+        if (knownClipIds.has(id)) continue;
+        knownClipIds.add(id);
+        count += 1;
+        ToastNotifier.show({
+            title: "Novo corte capturado!",
+            message: `${clip.title} (${clip.duration_seconds}s)`,
+            type: "success",
+        });
+    }
+    return count;
+}
+
+function renderLiveFeed(container, entries, emptyMessage, createLine) {
+    const key = JSON.stringify([entries, emptyMessage]);
+    if (container.dataset.feedKey === key) return;
+    const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight <= 24;
+    const previousTop = container.scrollTop;
+    container.dataset.feedKey = key;
+    container.replaceChildren();
+    if (!entries.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-note";
+        empty.textContent = emptyMessage;
+        container.append(empty);
+    } else {
+        entries.forEach((entry) => container.append(createLine(entry)));
+    }
+    container.scrollTop = nearBottom ? container.scrollHeight : previousTop;
+}
+
+function initializeFeedAccordions() {
+    document.querySelectorAll(".studio-accordion .live-feed").forEach((feed) => {
+        const accordion = feed.closest("details");
+        let follow = true;
+        let previousTop = 0;
+        feed.addEventListener("scroll", () => {
+            if (!accordion.open) return;
+            previousTop = feed.scrollTop;
+            follow = feed.scrollHeight - previousTop - feed.clientHeight <= 24;
+        });
+        accordion.addEventListener("toggle", () => {
+            if (!accordion.open) return;
+            requestAnimationFrame(() => {
+                if (accordion.open) feed.scrollTop = follow ? feed.scrollHeight : previousTop;
+            });
+        });
+    });
+}
+
+function renderLivePanels() {
+    renderLiveFeed(
+        document.querySelector("#live-transcript"), state.liveTranscript,
+        !state.activeContext?.is_live ? "Selecione uma live para acompanhar a transcrição."
+            : !state.aiEnabled ? "Ative a IA para analisar o áudio da live."
+                : "Aguardando análise da live.",
+        (entry) => {
+            const line = document.createElement("p");
+            line.className = `live-feed-line${entry.highlight ? " is-highlight" : ""}`;
+            const time = document.createElement("span");
+            time.className = "live-feed-time";
+            time.textContent = `[${entry.time}]`;
+            line.append(time, document.createTextNode(entry.text));
+            return line;
+        },
+    );
+    renderLiveFeed(
+        document.querySelector("#live-chat-messages"), state.chatEnabled ? state.recentMessages : [],
+        !state.chatEnabled ? "Ative o chat para acompanhar as mensagens."
+            : state.liveWatchChatWarning || "Aguardando mensagens do chat.",
+        (entry) => {
+            const line = document.createElement("p");
+            line.className = `live-feed-line${entry.highlight ? " is-highlight" : ""}`;
+            const author = document.createElement("strong");
+            author.className = "live-feed-author";
+            author.textContent = `${entry.author}:`;
+            line.append(author, document.createTextNode(entry.text));
+            return line;
+        },
+    );
+    document.querySelector("#chat-state-title").textContent =
+        state.chatEnabled ? "Análise de chat ativa" : "Análise desativada";
+    document.querySelector("#chat-state-copy").textContent = state.chatEnabled
+        ? state.liveWatchChatWarning || "Mensagens públicas e reações da transmissão."
+        : "O chat permanece isolado e não interfere nos cortes.";
+    document.querySelector("#chat-insight").classList.toggle("is-active", state.chatEnabled);
+    document.querySelector("#chat-insight span:last-child").textContent =
+        state.chatEnabled && state.chatSpikes.length
+            ? `${state.chatSpikes.length} pico(s) de atividade`
+            : state.chatEnabled ? "Aguardando atividade da live" : "Análise de chat desativada";
+}
+
+async function requestJson(url, options = {}) {
+    const headers = { ...options.headers };
+    if (options.body && !(options.body instanceof FormData)) {
+        headers["Content-Type"] = "application/json";
+    }
+    const response = await fetch(url, { ...options, headers });
+    const result = await response.json();
+    if (!response.ok || result.status !== "ok") {
+        throw new Error(result.error?.message || "A solicitação não foi concluída.");
+    }
+    return result.data;
+}
+
+function setView(viewName) {
+    document.querySelectorAll("[data-view]").forEach((panel) => {
+        const isActive = panel.dataset.view === viewName;
+        panel.hidden = !isActive;
+        panel.classList.toggle("is-visible", isActive);
+    });
+    document.querySelectorAll("[data-view-target]").forEach((button) => {
+        const isActive = button.dataset.viewTarget === viewName;
+        button.classList.toggle("is-active", isActive);
+        if (button.classList.contains("drawer-link")) {
+            button.setAttribute("aria-current", isActive ? "page" : "false");
+        }
+    });
+    closeMobileMenu();
+    if (viewName === "captured") void loadClipLibrary("captured");
+    if (viewName === "edited") void loadClipLibrary("edited");
+    if (viewName === "connections") void loadConnections();
+}
+
+function closeMobileMenu() {
+    const drawer = document.querySelector("#mobile-drawer");
+    const toggle = document.querySelector("#mobile-menu-toggle");
+    drawer.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", "Abrir navegação");
+}
+
+function initializeNavigation() {
+    document.querySelectorAll("[data-view-target]").forEach((button) => {
+        button.addEventListener("click", () => setView(button.dataset.viewTarget));
+    });
+    document.querySelector("#mobile-menu-toggle").addEventListener("click", (event) => {
+        const drawer = document.querySelector("#mobile-drawer");
+        const open = drawer.hidden;
+        drawer.hidden = !open;
+        event.currentTarget.setAttribute("aria-expanded", String(open));
+        event.currentTarget.setAttribute("aria-label", open ? "Fechar navegação" : "Abrir navegação");
+    });
+    document.addEventListener("click", (event) => {
+        const drawer = document.querySelector("#mobile-drawer");
+        const toggle = document.querySelector("#mobile-menu-toggle");
+        if (!drawer.hidden && !drawer.contains(event.target) && !toggle.contains(event.target)) {
+            closeMobileMenu();
+        }
+    });
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            closeMobileMenu();
+            closePublishingModal();
+        }
+    });
+}
+
+function formatTime(seconds) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const remainder = total % 60;
+    return hours
+        ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
+        : `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+function platformLabel(platform) {
+    return {
+        youtube: "YouTube",
+        tiktok: "TikTok",
+        twitch: "Twitch",
+        instagram: "Instagram",
+        ig: "Instagram",
+        kick: "Kick",
+    }[platform] || platform;
+}
+
+function activateContent(context, channelId, chunks = []) {
+    state.activeContext = context;
+    state.activeChannelId = channelId;
+    renderRecentChannels();
+    state.analyzedClip = null;
+    state.suggestions = [];
+    state.liveTranscript = [];
+    state.recentMessages = [];
+    state.chatSpikes = [];
+    state.liveWatchChatWarning = "";
+    document.querySelector("#player-title").textContent =
+        context?.title || context?.channel_name || "Nenhum conteúdo selecionado";
+    document.querySelector("#source-description").textContent = context
+        ? `${platformLabel(context.platform)} · ${context.is_live ? "Transmissão ao vivo" : context.content_type === "vod" ? "Vídeo / VOD" : "Canal offline"}`
+        : "Aguardando fonte de mídia";
+    const pill = document.querySelector("#live-pill");
+    pill.textContent = context?.is_live ? "AO VIVO" : context?.content_type === "vod" ? "VOD" : context ? "OFFLINE" : "AGUARDANDO";
+    pill.classList.toggle("is-live", Boolean(context?.is_live));
+    document.querySelector("#media-duration").textContent =
+        context?.duration_seconds ? formatTime(context.duration_seconds) : "--:--";
+    document.querySelector("#clip-title").value = context?.title || "";
+    document.querySelector("#clip-end").value = String(Math.min(Math.max(context?.duration_seconds || 30, 1), 30));
+    document.querySelector("#live-clip-hint").hidden = !context?.is_live;
+    document.querySelector("#create-clip-button").disabled =
+        !channelId || !context?.stream_or_video_url || !(context.is_live || context.content_type === "vod");
+    document.querySelector("#hashtag-title").value = context?.title || "";
+    document.querySelector("#hashtag-context").value = context?.is_live ? "corte_live" : "video_vod";
+    document.querySelector("#suggestions-list").innerHTML = chunks.length
+        ? `<p class="muted-copy">VOD longo dividido em ${chunks.length} partes para processamento.</p>`
+        : '<p class="empty-note">Os destaques sugeridos aparecerão aqui.</p>';
+    window.dispatchEvent(new CustomEvent("cube:active-context", { detail: context }));
+    updateChatStream();
+    renderLivePanels();
+    void loadActiveClips();
+}
+
+function renderStreamPlayers() {
+    const root = document.querySelector("#studio-player-container");
+    const keys = new Set(state.activeStreams.map((stream) => stream.channel_key));
+    for (const slot of root.querySelectorAll(".player-slot[data-channel-key]")) {
+        if (!keys.has(slot.dataset.channelKey)) slot.remove();
+    }
+    for (const stream of state.activeStreams) {
+        let slot = document.getElementById(`player-slot-${stream.channel_key}`);
+        if (!slot) {
+            slot = document.createElement("div");
+            slot.id = `player-slot-${stream.channel_key}`;
+            slot.className = "player-slot";
+            slot.dataset.channelKey = stream.channel_key;
+            root.append(slot);
+            PlayerAdapter.mount(stream.context, slot, stream.channel_key);
+        }
+        slot.hidden = state.viewingExternal || (!state.streamGrid && stream.channel_key !== state.focusedKey);
+    }
+    const external = document.getElementById("player-slot-external");
+    if (external) external.hidden = !state.viewingExternal;
+    const grid = state.streamGrid && !state.viewingExternal && state.activeStreams.length > 1;
+    root.classList.toggle("is-grid", grid);
+    document.querySelector("#player-frame").classList.toggle("is-grid", grid);
+    document.querySelector("#player-frame").classList.toggle(
+        "has-video", [...root.children].some((slot) => !slot.hidden && slot.hasChildNodes()),
+    );
+    const toggle = document.querySelector("#stream-layout-toggle");
+    toggle.setAttribute("aria-pressed", String(state.streamGrid));
+    toggle.textContent = state.streamGrid ? "Foco Único" : "Grade Multi-Live";
+}
+
+function renderStreamChips() {
+    const list = document.querySelector("#active-streams-list");
+    const key = JSON.stringify([state.focusedKey, state.viewingExternal, state.activeStreams.map((stream) =>
+        [stream.channel_key, stream.context.channel_name, stream.queued])]);
+    if (list.dataset.renderKey === key) return;
+    list.dataset.renderKey = key;
+    list.replaceChildren();
+    if (!state.activeStreams.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted-copy";
+        empty.textContent = "Nenhuma live aberta.";
+        list.append(empty);
+        return;
+    }
+    for (const stream of state.activeStreams) {
+        const name = stream.context.channel_name || stream.context.channel_handle;
+        const chip = document.createElement("div");
+        chip.className = "multi-stream-chip";
+        chip.classList.toggle("is-focused", !state.viewingExternal && stream.channel_key === state.focusedKey);
+        const focus = document.createElement("button");
+        focus.type = "button";
+        focus.className = "multi-stream-focus";
+        focus.textContent = `${name}${stream.queued ? " · IA em fila" : ""}`;
+        focus.setAttribute("aria-pressed", String(!state.viewingExternal && stream.channel_key === state.focusedKey));
+        focus.addEventListener("click", () => void changeStream(stream.channel_key, "focus"));
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "multi-stream-remove";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", `Fechar live de ${name}`);
+        remove.addEventListener("click", () => void changeStream(stream.channel_key, "remove"));
+        chip.append(focus, remove);
+        list.append(chip);
+    }
+}
+
+function applyStreamStatus(data, chatRevision) {
+    const previousKey = state.focusedKey;
+    const previousChannels = state.activeStreams.map((stream) => stream.channel_id).join(",");
+    const previousEdits = new Map(state.activeStreams.flatMap((stream) => stream.clips)
+        .map((clip) => [String(clip.id), clip.media?.edited_video || ""]));
+    state.activeStreams = data.active_streams;
+    state.focusedKey = data.focused_key;
+    const focused = state.activeStreams.find((stream) => stream.channel_key === state.focusedKey);
+    const focusChanged = !state.viewingExternal && (
+        previousKey !== state.focusedKey
+        || (focused && (!state.activeContext?.is_live || state.activeChannelId !== focused.channel_id))
+    );
+    if (focusChanged) activateContent(focused?.context || null, focused?.channel_id || null);
+    renderStreamPlayers();
+    renderStreamChips();
+    updateChatStream();
+    const visible = !state.viewingExternal ? focused : null;
+    document.querySelector("#live-watch-badge").hidden = !visible?.active;
+    const error = visible?.error || "";
+    if (error && error !== liveWatchError) showToast(`Vigilância IA: ${error}`, "error");
+    liveWatchError = error;
+    if (visible) {
+        state.liveTranscript = visible.live_transcript;
+        if (focusChanged || chatRevision === chatStreamRevision) {
+            state.liveWatchChatWarning = visible.chat_warning || "";
+            state.recentMessages = visible.recent_messages;
+            state.chatSpikes = visible.spikes;
+        }
+        renderLivePanels();
+    }
+    const newClips = notifyNewClips(state.activeStreams.flatMap((stream) => stream.clips));
+    const completedEdits = state.activeStreams.flatMap((stream) => stream.clips).some((clip) =>
+        previousEdits.has(String(clip.id)) && previousEdits.get(String(clip.id)) !== (clip.media?.edited_video || ""));
+    if (newClips || previousChannels !== state.activeStreams.map((stream) => stream.channel_id).join(",")) {
+        void loadActiveClips();
+    }
+    if (newClips) {
+        void loadClipLibrary("captured");
+        void loadClipLibrary("edited");
+    }
+    if (completedEdits) void refreshClipViews();
+}
+
+async function refreshStreamStatus(force = false) {
+    if (streamMutation && !force) return;
+    const revision = ++streamStatusRevision;
+    const chatRevision = chatStreamRevision;
+    try {
+        const data = await requestJson("/api/studio/live-watch/status");
+        if (revision === streamStatusRevision) applyStreamStatus(data, chatRevision);
+    } catch (error) {
+        if (revision === streamStatusRevision && liveWatchError !== error.message) {
+            liveWatchError = error.message;
+            showToast(error.message, "error");
+        }
+    }
+}
+
+async function changeStream(channelKey, action) {
+    if (streamMutation) return;
+    streamMutation = true;
+    const revision = ++streamStatusRevision;
+    try {
+        const suffix = action === "focus" ? "/focus" : "";
+        const data = await requestJson(`/api/studio/live-watch/streams/${encodeURIComponent(channelKey)}${suffix}`, {
+            method: action === "focus" ? "POST" : "DELETE",
+        });
+        if (revision !== streamStatusRevision) return;
+        if (action === "focus") state.viewingExternal = false;
+        applyStreamStatus(data, chatStreamRevision);
+    } catch (error) {
+        showToast(error.message, "error");
+    } finally {
+        streamMutation = false;
+    }
+}
+
+function createChannelAvatar(name, platform, avatarUrl) {
+    const avatar = document.createElement("span");
+    avatar.className = "channel-avatar";
+    avatar.textContent = name.trim().charAt(0).toUpperCase() || "?";
+    if (avatarUrl) {
+        const image = document.createElement("img");
+        image.className = "streamer-avatar";
+        image.alt = "";
+        image.addEventListener("error", () => image.remove());
+        image.src = avatarUrl;
+        avatar.append(image);
+    }
+    if (platform) {
+        const badge = document.createElement("span");
+        badge.className = `channel-platform-badge platform-badge-${platform}`;
+        badge.setAttribute("aria-hidden", "true");
+        const icon = document.createElement("i");
+        icon.className = {
+            youtube: "fa-brands fa-youtube",
+            tiktok: "fa-brands fa-tiktok",
+            twitch: "fa-brands fa-twitch",
+            instagram: "fa-brands fa-instagram",
+            ig: "fa-brands fa-instagram",
+            kick: "fa-solid fa-k",
+        }[platform] || "fa-solid fa-globe";
+        badge.append(icon);
+        avatar.append(badge);
+    }
+    return avatar;
+}
+
+function renderRecentChannels() {
+    const container = document.querySelector("#channel-chips");
+    container.replaceChildren();
+    if (!state.recentChannels.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted-copy";
+        empty.textContent = "Suas buscas recentes aparecerão aqui.";
+        container.append(empty);
+        return;
+    }
+    for (const channel of state.recentChannels) {
+        const name = channel.channel_name || channel.channel_handle || channel.channel_url || "Canal";
+        const chip = document.createElement("div");
+        chip.className = "channel-chip";
+        const selected = channel.id === state.activeChannelId;
+        chip.classList.toggle("is-selected", selected);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "channel-chip-select";
+        button.title = `${platformLabel(channel.platform)} · ${name}`;
+        button.setAttribute("aria-label", `${platformLabel(channel.platform)} · ${name}`);
+        button.setAttribute("aria-pressed", String(selected));
+        const avatar = createChannelAvatar(name, channel.platform, channel.avatar_url);
+        const label = document.createElement("span");
+        label.className = "channel-name";
+        label.textContent = name;
+        button.append(avatar, label);
+        button.addEventListener("click", () => {
+            document.querySelector("#search-query").value = channel.channel_url || channel.channel_handle;
+            document.querySelector("#search-form").requestSubmit();
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "channel-chip-remove";
+        remove.setAttribute("aria-label", `Remover ${name} dos canais pesquisados`);
+        remove.title = "Remover canal";
+        remove.textContent = "×";
+        remove.addEventListener("click", (event) => {
+            event.stopPropagation();
+            void removeRecentChannel(channel);
+        });
+        chip.append(button, remove);
+        container.append(chip);
+    }
+}
+
+async function removeRecentChannel(channel) {
+    const index = state.recentChannels.findIndex((item) => item.id === channel.id);
+    if (index < 0 || pendingChannelDeletions.has(channel.id)) return;
+    const activeContext = state.activeContext;
+    pendingChannelDeletions.add(channel.id);
+    recentChannelsRevision += 1;
+    state.recentChannels.splice(index, 1);
+    renderRecentChannels();
+    try {
+        const response = await fetch(`/api/studio/channels/${channel.id}`, { method: "DELETE" });
+        const result = await response.json();
+        if (!response.ok || result.ok !== true) {
+            throw new Error(result.error?.message || "Não foi possível remover o canal.");
+        }
+        if (state.activeChannelId === channel.id && state.activeContext === activeContext) {
+            state.activeChannelId = null;
+            document.querySelector("#create-clip-button").disabled = true;
+        }
+    } catch (error) {
+        if (!state.recentChannels.some((item) => item.id === channel.id)) {
+            state.recentChannels.splice(Math.min(index, state.recentChannels.length), 0, channel);
+        }
+        renderRecentChannels();
+        showToast(error.message || "Não foi possível remover o canal.", "error");
+    } finally {
+        pendingChannelDeletions.delete(channel.id);
+    }
+}
+
+async function searchContent(query) {
+    if (streamMutation) return;
+    streamMutation = true;
+    streamStatusRevision += 1;
+    const feedback = document.querySelector("#search-feedback");
+    feedback.className = "inline-feedback";
+    feedback.textContent = "Resolvendo canal e fonte de mídia…";
+    const platformBadge = document.querySelector("#search-platform-badge");
+    platformBadge.hidden = true;
+    platformBadge.className = "search-platform-badge";
+    const submitButton = document.querySelector("#search-submit");
+    submitButton.disabled = true;
+    try {
+        const data = await requestJson("/api/studio/search", {
+            method: "POST",
+            body: JSON.stringify({ query }),
+        });
+        if (data.context.is_live) {
+            state.viewingExternal = false;
+        } else {
+            state.viewingExternal = true;
+            let slot = document.getElementById("player-slot-external");
+            if (!slot) {
+                slot = document.createElement("div");
+                slot.id = "player-slot-external";
+                slot.className = "player-slot";
+                document.querySelector("#studio-player-container").append(slot);
+            }
+            PlayerAdapter.mount(data.context, slot);
+            activateContent(data.context, data.channel_id, data.chunks || []);
+        }
+        await refreshStreamStatus(true);
+        const platformBadges = {
+            youtube: ["YT", "is-youtube"],
+            tiktok: ["TT", "is-tiktok"],
+            twitch: ["TW", "is-twitch"],
+            instagram: ["IG", "is-instagram"],
+            ig: ["IG", "is-instagram"],
+            kick: ["KK", "is-kick"],
+        };
+        const [badgeText, badgeClass] = platformBadges[data.context.platform] || ["", ""];
+        platformBadge.textContent = badgeText;
+        platformBadge.classList.add(badgeClass);
+        platformBadge.hidden = !badgeText;
+        feedback.textContent = data.context.is_live
+            ? "Transmissão ativa carregada."
+            : data.context.content_type === "vod"
+                ? "Vídeo carregado. Defina um intervalo para gerar o corte."
+                : "Canal localizado; nenhuma transmissão ativa no momento.";
+        feedback.classList.add("is-success");
+        recentChannelsRevision += 1;
+        state.recentChannels = data.channels.filter((channel) => !pendingChannelDeletions.has(channel.id));
+        renderRecentChannels();
+    } catch (error) {
+        feedback.textContent = error.message;
+        feedback.classList.add("is-error");
+    } finally {
+        submitButton.disabled = false;
+        streamMutation = false;
+    }
+}
+
+function createClipCard(clip, includeActions = true) {
+    const card = document.createElement("article");
+    card.className = "clip-card";
+    const media = document.createElement("div");
+    media.className = "clip-card-media";
+    if (clip.file_url) {
+        const video = document.createElement("video");
+        video.controls = true;
+        video.preload = "metadata";
+        video.playsInline = true;
+        video.src = clip.file_url;
+        if (clip.thumbnail_url) video.poster = clip.thumbnail_url;
+        media.append(video);
+    } else if (clip.thumbnail_url) {
+        const image = document.createElement("img");
+        image.src = clip.thumbnail_url;
+        image.alt = `Thumbnail de ${clip.title}`;
+        media.append(image);
+    } else {
+        const placeholder = document.createElement("span");
+        placeholder.className = "media-placeholder";
+        placeholder.textContent = "Arquivo não disponível";
+        media.append(placeholder);
+    }
+
+    const body = document.createElement("div");
+    body.className = "clip-card-body";
+    const title = document.createElement("h3");
+    title.className = "clip-card-title";
+    title.textContent = clip.title || "Clipe sem título";
+    const meta = document.createElement("div");
+    meta.className = "clip-card-meta";
+    const kind = document.createElement("span");
+    kind.textContent = `${clip.source_type === "live" ? "Live" : "VOD"} · ${formatTime(clip.duration_seconds)}`;
+    const status = document.createElement("span");
+    status.textContent = clip.status === "published"
+        ? "Publicado"
+        : clip.status === "edited" ? "Editado" : "Capturado";
+    meta.append(kind, status);
+    body.append(title, meta);
+
+    const details = document.createElement("details");
+    details.className = "clip-details";
+    const summary = document.createElement("summary");
+    summary.textContent = "Detalhes / IA";
+    details.append(summary);
+    for (const [label, value] of [
+        ["Resumo da IA", clip.ai_summary || "Resumo indisponível."],
+        ["Descrição", clip.description || "Descrição indisponível."],
+    ]) {
+        const heading = document.createElement("strong");
+        heading.textContent = label;
+        const text = document.createElement("p");
+        text.textContent = value;
+        details.append(heading, text);
+    }
+    const tagsHeading = document.createElement("strong");
+    tagsHeading.textContent = "Hashtags";
+    const tags = document.createElement("p");
+    tags.textContent = clip.hashtags?.length ? clip.hashtags.join(" ") : "Nenhuma hashtag disponível.";
+    details.append(tagsHeading, tags);
+    if (clip.hashtags?.length) {
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "text-button";
+        copy.textContent = "Copiar hashtags";
+        copy.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(clip.hashtags.join(" "));
+                showToast("Hashtags copiadas.");
+            } catch (error) {
+                showToast(`Não foi possível copiar as hashtags: ${error.message}`, "error");
+            }
+        });
+        details.append(copy);
+    }
+    for (const [label, url] of [
+        ["Vídeo Original", clip.media?.original_video],
+        ["Vídeo Editado", clip.media?.edited_video],
+    ]) {
+        const line = document.createElement("p");
+        line.className = "clip-media-status";
+        if (url) {
+            const link = document.createElement("a");
+            link.href = url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = `${label}: disponível`;
+            line.append(link);
+        } else {
+            line.textContent = `${label}: indisponível`;
+        }
+        details.append(line);
+    }
+    body.append(details);
+
+    if (includeActions) {
+        const actions = document.createElement("div");
+        actions.className = "clip-card-actions";
+        const editVideo = document.createElement("button");
+        editVideo.type = "button";
+        editVideo.textContent = "Editar vídeo";
+        editVideo.disabled = !clip.file_url;
+        editVideo.addEventListener("click", () => {
+            const options = {
+                clipId: clip.id,
+                mediaUrl: clip.file_url,
+                originalMediaUrl: clip.media?.original_video || clip.file_url,
+                thumbnailUrl: clip.thumbnail_url,
+                durationSeconds: clip.duration_seconds,
+                onLayoutSaved: (layout) => {
+                    if (clip.media) {
+                        clip.media.gameplay_crop = layout.gameplay_crop;
+                        clip.media.facecam_crop = layout.facecam_crop;
+                    }
+                },
+                onSaved: (saved) => {
+                    if (saved?.media_url && clip.media) clip.media.edited_video = saved.media_url;
+                    showToast("Vídeo editado salvo.");
+                    void refreshClipViews();
+                },
+            };
+            const overlay = document.createElement("div");
+            overlay.className = "editor-overlay";
+            overlay.innerHTML = `
+                <section class="video-mode-modal" role="dialog" aria-modal="true" aria-labelledby="video-mode-title">
+                    <h2 id="video-mode-title">Como deseja editar?</h2>
+                    <button class="primary-button" type="button" data-direct>Edição Direta (Padrão)</button>
+                    <button class="secondary-button" type="button" data-gameplay>Modo Gameplay (Câmera + Jogo)</button>
+                    <button class="text-button" type="button" data-cancel>Cancelar</button>
+                </section>`;
+            const close = () => {
+                document.removeEventListener("keydown", onKeyDown);
+                overlay.remove();
+            };
+            const onKeyDown = (event) => { if (event.key === "Escape") close(); };
+            document.addEventListener("keydown", onKeyDown);
+            overlay.querySelector("[data-cancel]").addEventListener("click", close);
+            overlay.addEventListener("click", (event) => { if (event.target === overlay) close(); });
+            overlay.querySelector("[data-direct]").addEventListener("click", () => {
+                close();
+                void editorRegistry.open("video", options).catch((error) => showToast(error.message, "error"));
+            });
+            overlay.querySelector("[data-gameplay]").addEventListener("click", () => {
+                close();
+                try {
+                    gameplayPreEditor.open({
+                        clipId: clip.id, mediaUrl: options.originalMediaUrl,
+                        gameplayCrop: clip.media?.gameplay_crop, facecamCrop: clip.media?.facecam_crop,
+                        onConfirm: async (layout) => {
+                            options.onLayoutSaved(layout);
+                            await editorRegistry.open("video", {
+                                ...options, mediaUrl: options.originalMediaUrl, gameplayLayout: layout,
+                            });
+                        },
+                    });
+                } catch (error) {
+                    showToast(error.message, "error");
+                }
+            });
+            document.querySelector("#editor-modal-root").append(overlay);
+            overlay.querySelector("[data-direct]").focus();
+        });
+        const autoEdit = document.createElement("button");
+        autoEdit.type = "button";
+        autoEdit.className = "auto-edit-clip-button";
+        autoEdit.dataset.autoEditClip = String(clip.id);
+        autoEdit.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> <span>Auto-Editar IA</span>';
+        autoEdit.disabled = !clip.file_url || pendingAutoEdits.has(String(clip.id));
+        if (pendingAutoEdits.has(String(clip.id))) autoEdit.querySelector("span").textContent = "Autoeditando…";
+        autoEdit.addEventListener("click", async () => {
+            const id = String(clip.id);
+            if (pendingAutoEdits.has(id)) return;
+            pendingAutoEdits.add(id);
+            const buttons = () => [...document.querySelectorAll("[data-auto-edit-clip]")]
+                .filter((button) => button.dataset.autoEditClip === id);
+            buttons().forEach((button) => {
+                button.disabled = true;
+                button.querySelector("span").textContent = "Autoeditando…";
+            });
+            try {
+                const data = await requestJson(`/api/clips/${encodeURIComponent(id)}/auto-edit`, {
+                    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+                });
+                showToast("Clipe auto-editado com sucesso!");
+                if (data.clip.auto_edit_warnings?.length) showToast(data.clip.auto_edit_warnings.join(" "), "info");
+                await refreshClipViews();
+            } catch (error) {
+                showToast(error.message || "Não foi possível autoeditar o clipe.", "error");
+            } finally {
+                pendingAutoEdits.delete(id);
+                buttons().forEach((button) => {
+                    button.disabled = false;
+                    button.querySelector("span").textContent = "Auto-Editar IA";
+                });
+            }
+        });
+        const editImage = document.createElement("button");
+        editImage.type = "button";
+        editImage.textContent = clip.file_url ? "Editar Thumbnail (com Frame)" : "Editar thumbnail";
+        editImage.disabled = !clip.file_url && !clip.thumbnail_url;
+        const openImageEditor = async (blank) => {
+            try {
+                const player = media.querySelector("video");
+                const imageUrl = blank ? null : clip.file_url
+                    ? await captureVideoFrame(clip.file_url, player)
+                    : clip.thumbnail_url;
+                await editorRegistry.open(blank ? "konva" : "image", {
+                    clipId: clip.id,
+                    imageUrl,
+                    blank,
+                    mediaUrl: clip.file_url,
+                    channelId: clip.channel_id,
+                    title: clip.title,
+                    platform: clip.platform,
+                    onSaved: (saved) => {
+                        if (saved?.media_url) {
+                            clip.thumbnail_url = saved.media_url;
+                            if (clip.media) clip.media.cover_image = saved.media_url;
+                            const video = media.querySelector("video");
+                            if (video) video.poster = saved.media_url;
+                            else {
+                                const image = document.createElement("img");
+                                image.src = saved.media_url;
+                                image.alt = `Thumbnail de ${clip.title}`;
+                                media.replaceChildren(image);
+                            }
+                        }
+                        showToast("Thumbnail salva.");
+                        void refreshClipViews();
+                    },
+                });
+            } catch (error) {
+                showToast(error.message, "error");
+            }
+        };
+        editImage.addEventListener("click", () => void openImageEditor(false));
+        const blankCover = document.createElement("button");
+        blankCover.type = "button";
+        blankCover.textContent = "Criar Capa em Branco";
+        blankCover.addEventListener("click", () => void openImageEditor(true));
+        actions.append(editVideo, autoEdit, editImage, blankCover);
+        if (clip.status === "edited" && clip.file_url) {
+            const publishButton = document.createElement("button");
+            publishButton.type = "button";
+            publishButton.className = "publish-clip-button";
+            publishButton.textContent = "Publicar";
+            publishButton.addEventListener("click", () => void openPublishModal(clip));
+            actions.append(publishButton);
+        }
+        body.append(actions);
+    }
+    card.append(media, body);
+    return card;
+}
+
+function updateClipCarouselControls(carousel) {
+    const { container, clips } = carousel;
+    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+    const card = container.querySelector(".clip-card");
+    const step = card ? card.getBoundingClientRect().width + parseFloat(getComputedStyle(container).columnGap) : 0;
+    const pages = step && maxScroll > 1 ? Math.ceil(maxScroll / step) + 1 : 1;
+    const position = maxScroll > 1 && maxScroll - container.scrollLeft <= 1
+        ? pages : step ? Math.min(pages, Math.round(container.scrollLeft / step) + 1) : 1;
+    carousel.previous.disabled = container.scrollLeft <= 1;
+    carousel.next.disabled = maxScroll - container.scrollLeft <= 1 || !container.clientWidth;
+    carousel.indicator.hidden = clips.length === 0;
+    carousel.indicator.textContent = clips.length ? `Clips · ${position} / ${pages}` : "";
+}
+
+function scrollClipCarousel(carousel, direction) {
+    const card = carousel.container.querySelector(".clip-card");
+    if (!card) return;
+    const gap = parseFloat(getComputedStyle(carousel.container).columnGap);
+    carousel.container.scrollBy({
+        left: direction * (card.getBoundingClientRect().width + gap),
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+}
+
+function registerClipCarousel(wrapper) {
+    const container = wrapper.querySelector(".clip-grid");
+    const carousel = {
+        container,
+        previous: wrapper.querySelector(".carousel-previous"),
+        next: wrapper.querySelector(".carousel-next"),
+        indicator: wrapper.querySelector(".carousel-page"),
+        clips: [],
+        renderKey: null,
+    };
+    clipCarousels.set(container.id, carousel);
+    carousel.previous.addEventListener("click", () => scrollClipCarousel(carousel, -1));
+    carousel.next.addEventListener("click", () => scrollClipCarousel(carousel, 1));
+    container.addEventListener("scroll", () => updateClipCarouselControls(carousel), { passive: true });
+    clipCarouselObserver.observe(container);
+}
+
+function initializeClipCarousels() {
+    clipCarouselObserver = new ResizeObserver((entries) => {
+        entries.forEach((entry) => {
+            const carousel = clipCarousels.get(entry.target.id);
+            if (carousel) updateClipCarouselControls(carousel);
+        });
+    });
+    document.querySelectorAll("[data-clip-carousel]").forEach(registerClipCarousel);
+}
+
+function renderClipList(container, clips, emptyMessage, isError = false) {
+    const carousel = clipCarousels.get(container.id);
+    carousel.clips = clips;
+    const key = JSON.stringify([clips, emptyMessage, isError]);
+    if (carousel.renderKey !== key) {
+        const scrollLeft = container.scrollLeft;
+        carousel.renderKey = key;
+        container.classList.toggle("is-empty", clips.length === 0);
+        container.replaceChildren();
+        if (!clips.length) {
+            const empty = document.createElement("p");
+            empty.className = isError ? "inline-feedback is-error" : "empty-note";
+            empty.textContent = emptyMessage;
+            container.append(empty);
+        } else {
+            for (const clip of clips) container.append(createClipCard(clip));
+        }
+        container.scrollLeft = scrollLeft;
+    }
+    updateClipCarouselControls(carousel);
+}
+
+async function fetchClips(parameters = "") {
+    const data = await requestJson(`/api/clips${parameters}`);
+    return data.clips;
+}
+
+async function loadClipLibrary(status, platform = state.clipPlatformFilters[status] || "") {
+    state.clipPlatformFilters[status] = platform;
+    const revision = ++clipLibraryRevisions[status];
+    const container = document.querySelector(`#${status}-clips-groups`);
+    try {
+        const filters = new URLSearchParams({ status });
+        if (platform) filters.set("platform", platform);
+        const clips = await fetchClips(`?${filters}`);
+        if (revision !== clipLibraryRevisions[status]) return;
+        renderClipGroups(status, clips);
+    } catch (error) {
+        if (revision !== clipLibraryRevisions[status]) return;
+        clearClipGroups(container);
+        const message = document.createElement("p");
+        message.className = "inline-feedback is-error";
+        message.textContent = error.message;
+        container.append(message);
+    }
+}
+
+function clearClipGroups(container) {
+    container.querySelectorAll(".clip-grid").forEach((grid) => {
+        clipCarouselObserver.unobserve(grid);
+        clipCarousels.delete(grid.id);
+    });
+    container.replaceChildren();
+}
+
+function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
+    const groups = new Map();
+    for (const clip of clips) {
+        const key = clip.channel_id == null ? "unassigned" : String(clip.channel_id);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(clip);
+    }
+    const select = document.querySelector(`#${status}-channel-filter`);
+    if (select) {
+        const selected = state.clipChannelFilters[status];
+        select.replaceChildren(new Option("Todos os canais", ""));
+        for (const [key, items] of groups) {
+            const clip = items[0];
+            const name = clip.channel_name || clip.channel_handle || "Canal";
+            select.add(new Option(clip.channel_platform ? `${name} · ${platformLabel(clip.channel_platform)}` : name, key));
+        }
+        state.clipChannelFilters[status] = groups.has(selected) ? selected : "";
+        select.value = state.clipChannelFilters[status];
+    }
+
+    const container = document.querySelector(`#${status}-clips-groups`);
+    const visible = [...groups].filter(([key]) => !select || !select.value || select.value === key);
+    const visibleKeys = new Set(visible.map(([key]) => key));
+    container.querySelectorAll(".clip-channel-group").forEach((section) => {
+        if (visibleKeys.has(section.dataset.channelKey)) return;
+        const grid = section.querySelector(".clip-grid");
+        clipCarouselObserver.unobserve(grid);
+        clipCarousels.delete(grid.id);
+        section.remove();
+    });
+    if (!visible.length) {
+        container.replaceChildren();
+        const empty = document.createElement("p");
+        empty.className = isError ? "inline-feedback is-error" : "empty-note";
+        empty.textContent = emptyMessage || (status === "captured" ? "Ainda não há clipes capturados." : "Ainda não há clipes editados.");
+        container.append(empty);
+        return;
+    }
+    container.querySelector(".empty-note, .inline-feedback")?.remove();
+    for (const [index, [key, items]] of visible.entries()) {
+        const clip = items[0];
+        const name = clip.channel_name || clip.channel_handle || "Canal";
+        let section = [...container.children].find((item) => item.dataset.channelKey === key);
+        if (!section) {
+            section = document.createElement("section");
+            section.className = "clip-channel-group";
+            section.dataset.channelKey = key;
+            const heading = document.createElement("div");
+            heading.className = "clip-channel-heading";
+            const wrapper = document.querySelector("#channel-clip-carousel-template").content.firstElementChild.cloneNode(true);
+            const grid = wrapper.querySelector(".clip-grid");
+            grid.id = `${status}-clips-channel-${key}`;
+            wrapper.querySelectorAll(".carousel-button").forEach((button) => button.setAttribute("aria-controls", grid.id));
+            section.append(heading, wrapper);
+            container.append(section);
+            registerClipCarousel(wrapper);
+        }
+        if (container.children[index] !== section) container.insertBefore(section, container.children[index] || null);
+        const heading = section.querySelector(".clip-channel-heading");
+        const headingKey = JSON.stringify([name, clip.channel_platform, clip.channel_avatar]);
+        if (heading.dataset.renderKey !== headingKey) {
+            const title = document.createElement("h2");
+            title.textContent = name;
+            heading.replaceChildren(createChannelAvatar(name, clip.channel_platform, clip.channel_avatar), title);
+            heading.dataset.renderKey = headingKey;
+        }
+        const grid = section.querySelector(".clip-grid");
+        grid.setAttribute("aria-label", `Clipes de ${name}`);
+        renderClipList(grid, items, "");
+    }
+}
+
+async function loadActiveClips() {
+    const revision = ++activeClipsRevision;
+    const channelIds = [...new Set([
+        ...state.activeStreams.map((stream) => stream.channel_id),
+        state.activeChannelId,
+    ].filter((id) => id != null))];
+    if (!channelIds.length) {
+        state.activeClips = [];
+        state.activeClipsCount = 0;
+        renderClipGroups("active", [], "Busque um conteúdo para ver os clipes desta sessão.");
+        document.querySelector("#clear-active-clips").disabled = true;
+        document.querySelector("#analyze-highlights-button").disabled = true;
+        return;
+    }
+    try {
+        const clips = (await Promise.all(channelIds.map((id) =>
+            fetchClips(`?channel_id=${encodeURIComponent(id)}`)))).flat();
+        if (revision !== activeClipsRevision) return;
+        state.activeClips = clips;
+        state.activeClipsCount = state.activeClips.length;
+        renderClipGroups("active", state.activeClips, "Nenhum clipe associado aos canais ativos ainda.");
+        document.querySelector("#clear-active-clips").disabled = state.activeClipsCount === 0;
+        document.querySelector("#analyze-highlights-button").disabled =
+            !state.aiEnabled || !state.activeClips.some((clip) => clip.channel_id === state.activeChannelId && clip.file_url);
+    } catch (error) {
+        if (revision !== activeClipsRevision) return;
+        renderClipGroups("active", [], error.message, true);
+    }
+}
+
+async function refreshClipViews() {
+    await Promise.all([
+        loadActiveClips(),
+        loadClipLibrary("captured"),
+        loadClipLibrary("edited"),
+    ]);
+}
+
+async function captureVideoFrame(videoUrl, currentVideo = null) {
+    if (!videoUrl) throw new Error("Este clipe não possui um arquivo de vídeo.");
+    let video = currentVideo;
+    if (!video || video.readyState < 2) {
+        const targetTime = Math.max(0, currentVideo?.currentTime || 0);
+        video = document.createElement("video");
+        video.crossOrigin = "anonymous";
+        video.muted = true;
+        video.preload = "auto";
+        video.src = videoUrl;
+        await new Promise((resolve, reject) => {
+            video.addEventListener("loadeddata", resolve, { once: true });
+            video.addEventListener("error", () => reject(new Error("Não foi possível carregar um frame do vídeo.")), { once: true });
+            video.load();
+        });
+        if (targetTime > 0) {
+            const time = Number.isFinite(video.duration) ? Math.min(targetTime, Math.max(0, video.duration - 0.05)) : targetTime;
+            if (time > 0) {
+                await new Promise((resolve, reject) => {
+                    video.addEventListener("seeked", resolve, { once: true });
+                    video.addEventListener("error", () => reject(new Error("Não foi possível selecionar o frame.")), { once: true });
+                    video.currentTime = time;
+                });
+            }
+        }
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Não foi possível preparar a thumbnail.");
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png");
+}
+
+function renderSuggestions(suggestions, clip) {
+    const container = document.querySelector("#suggestions-list");
+    container.replaceChildren();
+    if (!suggestions.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-note";
+        empty.textContent = "Nenhum destaque identificado neste clipe.";
+        container.append(empty);
+        return;
+    }
+    suggestions.forEach((suggestion, index) => {
+        const row = document.createElement("div");
+        row.className = "suggestion-row";
+        const meta = document.createElement("div");
+        meta.className = "suggestion-meta";
+        const title = document.createElement("strong");
+        title.textContent = `${formatTime(suggestion.start)} – ${formatTime(suggestion.end)}`;
+        const description = document.createElement("span");
+        description.textContent = `${suggestion.reason} · ${Math.round(suggestion.score * 100)}%`;
+        meta.append(title, description);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Criar corte";
+        button.addEventListener("click", async () => {
+            button.disabled = true;
+            try {
+                await requestJson(`/api/studio/clips/${clip.id}/cuts`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                        start_sec: Math.floor(suggestion.start),
+                        end_sec: Math.max(Math.floor(suggestion.start) + 1, Math.ceil(suggestion.end)),
+                        title: `${clip.title || "Destaque"} · ${index + 1}`,
+                    }),
+                });
+                showToast("Corte sugerido criado.");
+                await loadActiveClips();
+            } catch (error) {
+                showToast(error.message, "error");
+                button.disabled = false;
+            }
+        });
+        row.append(meta, button);
+        container.append(row);
+    });
+}
+
+function createPublishingModal(title, subtitle) {
+    const root = document.querySelector("#publishing-modal-root");
+    root.replaceChildren();
+    const overlay = document.createElement("div");
+    overlay.className = "editor-overlay publishing-overlay";
+    overlay.addEventListener("click", (event) => {
+        if (event.target === overlay) closePublishingModal();
+    });
+    const modal = document.createElement("section");
+    modal.className = "publishing-modal";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "publishing-modal-title");
+    const header = document.createElement("header");
+    header.className = "editor-modal-header";
+    const heading = document.createElement("div");
+    const headingTitle = document.createElement("h2");
+    headingTitle.id = "publishing-modal-title";
+    headingTitle.textContent = title;
+    const headingSubtitle = document.createElement("p");
+    headingSubtitle.className = "muted-copy";
+    headingSubtitle.textContent = subtitle;
+    heading.append(headingTitle, headingSubtitle);
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "icon-button";
+    closeButton.textContent = "Fechar";
+    closeButton.addEventListener("click", closePublishingModal);
+    header.append(heading, closeButton);
+    modal.append(header);
+    overlay.append(modal);
+    root.append(overlay);
+    return { modal, root };
+}
+
+function closePublishingModal() {
+    document.querySelector("#publishing-modal-root").replaceChildren();
+}
+
+function appendModalField(parent, labelText, input) {
+    const label = document.createElement("label");
+    label.className = "field-label";
+    label.append(document.createTextNode(labelText), input);
+    parent.append(label);
+    return input;
+}
+
+async function loadConnections() {
+    const data = await requestJson("/api/connections");
+    state.connections = data.connections;
+    for (const connection of state.connections) {
+        const card = document.querySelector(
+            `[data-connection-platform="${connection.platform}"]`,
+        );
+        if (!card) continue;
+        card.querySelector("[data-connection-state]").textContent =
+            connection.is_connected ? "Conectado" : "Não conectado";
+        card.querySelector("[data-connection-state]").classList.toggle(
+            "is-connected",
+            connection.is_connected,
+        );
+        card.querySelector("[data-connection-account]").textContent =
+            connection.is_connected ? connection.account_name || "" : "";
+        card.querySelector(`[data-connect-platform="${connection.platform}"]`).textContent =
+            connection.is_connected ? "Configurar" : "Conectar";
+        card.querySelector(`[data-disconnect-platform="${connection.platform}"]`).hidden =
+            !connection.is_connected;
+    }
+}
+
+async function openConnectionModal(platform) {
+    try {
+        await loadConnections();
+    } catch (error) {
+        showToast(error.message, "error");
+        return;
+    }
+    const labels = {
+        youtube: {
+            name: "YouTube",
+            fields: [
+                ["client_id", "Client ID", "text"],
+                ["client_secret", "Client secret", "password"],
+                ["refresh_token", "Refresh token (opcional no sandbox)", "password"],
+                ["access_token", "Access token (opcional no sandbox)", "password"],
+            ],
+        },
+        tiktok: {
+            name: "TikTok",
+            fields: [
+                ["client_key", "Client key", "text"],
+                ["client_secret", "Client secret", "password"],
+                ["access_token", "Access token (opcional no sandbox)", "password"],
+            ],
+        },
+        instagram: {
+            name: "Instagram",
+            fields: [],
+        },
+    }[platform];
+    if (!labels) return;
+
+    const existing = state.connections.find((item) => item.platform === platform);
+    const { modal } = createPublishingModal(
+        `${existing?.is_connected ? "Configurar" : "Conectar"} ${labels.name}`,
+        platform === "instagram"
+            ? "As credenciais do Instagram são lidas de IG_ACCESS_TOKEN e IG_USER_ID no arquivo .env."
+            : "As chaves ficam no banco local. O fluxo atual não envia dados à plataforma.",
+    );
+    const form = document.createElement("form");
+    form.className = "publishing-form stack-form";
+    const accountName = document.createElement("input");
+    accountName.type = "text";
+    accountName.name = "account_name";
+    accountName.required = true;
+    accountName.autocomplete = "off";
+    accountName.value = existing?.account_name || "";
+    appendModalField(form, "Nome do canal / conta", accountName);
+
+    const credentialInputs = {};
+    for (const [key, fieldLabel, type] of labels.fields) {
+        const input = document.createElement("input");
+        input.type = type;
+        input.name = key;
+        input.autocomplete = "new-password";
+        input.spellcheck = false;
+        input.placeholder = "Armazenado somente localmente";
+        credentialInputs[key] = input;
+        appendModalField(form, fieldLabel, input);
+    }
+    const note = document.createElement("p");
+    note.className = "connection-note";
+    note.textContent = platform === "instagram"
+        ? "Configure IG_ACCESS_TOKEN e IG_USER_ID no .env e reinicie o app. O token nunca é retornado pela API."
+        : "Informe as chaves do aplicativo. Tokens OAuth podem ficar vazios no sandbox; campos secretos vazios mantêm os valores já salvos.";
+    const actions = document.createElement("div");
+    actions.className = "publishing-modal-actions";
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "secondary-button";
+    cancelButton.textContent = "Cancelar";
+    cancelButton.addEventListener("click", closePublishingModal);
+    const saveButton = document.createElement("button");
+    saveButton.type = "submit";
+    saveButton.className = "primary-button";
+    saveButton.textContent = platform === "instagram"
+        ? "Verificar configuração"
+        : "Salvar conexão";
+    actions.append(cancelButton, saveButton);
+    if (existing?.is_connected) {
+        const disconnectButton = document.createElement("button");
+        disconnectButton.type = "button";
+        disconnectButton.className = "secondary-button danger-button";
+        disconnectButton.textContent = "Desconectar";
+        disconnectButton.addEventListener("click", () => {
+            void disconnectPlatform(platform, disconnectButton);
+        });
+        actions.prepend(disconnectButton);
+    }
+    form.append(note, actions);
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        saveButton.disabled = true;
+        const credentials = Object.fromEntries(
+            Object.entries(credentialInputs)
+                .map(([key, input]) => [key, input.value.trim()])
+                .filter(([, value]) => value),
+        );
+        try {
+            const result = await requestJson(`/api/connections/${platform}/connect`, {
+                method: "POST",
+                body: JSON.stringify({ account_name: accountName.value.trim(), credentials }),
+            });
+            closePublishingModal();
+            showToast(result.message || "Conexão local salva.");
+            await loadConnections();
+        } catch (error) {
+            showToast(error.message, "error");
+            saveButton.disabled = false;
+        }
+    });
+    modal.append(form);
+    accountName.focus();
+}
+
+async function disconnectPlatform(platform, button) {
+    const confirmation = platform === "instagram"
+        ? "Desconectar Instagram? As variáveis no .env não serão removidas."
+        : `Desconectar ${platformLabel(platform)} e remover as credenciais locais?`;
+    if (!window.confirm(confirmation)) {
+        return;
+    }
+    button.disabled = true;
+    try {
+        await requestJson(`/api/connections/${platform}/disconnect`, { method: "POST" });
+        closePublishingModal();
+        await loadConnections();
+        showToast(platform === "instagram"
+            ? "Instagram desconectado; as variáveis do .env permanecem."
+            : `${platformLabel(platform)} desconectado; credenciais locais removidas.`);
+    } catch (error) {
+        showToast(error.message, "error");
+        button.disabled = false;
+    }
+}
+
+async function openPublishModal(clip) {
+    try {
+        await loadConnections();
+    } catch (error) {
+        showToast(error.message, "error");
+        return;
+    }
+    const { modal } = createPublishingModal(
+        "Publicar clipe",
+        "Revise os metadados. O envio está em modo sandbox e não publica externamente.",
+    );
+    const form = document.createElement("form");
+    form.className = "publishing-form stack-form";
+    const title = document.createElement("input");
+    title.type = "text";
+    title.maxLength = 100;
+    title.required = true;
+    title.value = clip.title || "";
+    appendModalField(form, "Prévia do título", title);
+    const description = document.createElement("textarea");
+    description.rows = 3;
+    description.value = clip.description || "";
+    appendModalField(form, "Descrição", description);
+    const hashtags = document.createElement("input");
+    hashtags.type = "text";
+    hashtags.placeholder = "#dicas #gameplay";
+    hashtags.value = (clip.hashtags || []).join(" ");
+    appendModalField(form, "Hashtags (separadas por espaço)", hashtags);
+
+    const platformSelect = document.createElement("select");
+    const connected = state.connections.filter(
+        (item) => item.is_connected && ["youtube", "tiktok", "instagram"].includes(item.platform),
+    );
+    for (const connection of connected) {
+        const option = document.createElement("option");
+        option.value = connection.platform;
+        option.textContent = {
+            youtube: "YouTube Shorts",
+            tiktok: "TikTok",
+            instagram: "Instagram Reels",
+        }[connection.platform];
+        platformSelect.append(option);
+    }
+    if (!connected.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "Nenhuma plataforma conectada";
+        platformSelect.append(option);
+        platformSelect.disabled = true;
+    }
+    appendModalField(form, "Plataforma conectada", platformSelect);
+
+    const hashtagActions = document.createElement("div");
+    hashtagActions.className = "hashtag-suggestion-actions";
+    const suggestButton = document.createElement("button");
+    suggestButton.type = "button";
+    suggestButton.className = "secondary-button";
+    suggestButton.textContent = "Sugerir hashtags";
+    const suggestions = document.createElement("div");
+    suggestions.className = "hashtag-suggestion-list";
+    hashtagActions.append(suggestButton, suggestions);
+    suggestButton.addEventListener("click", async () => {
+        if (!platformSelect.value) {
+            showToast("Conecte uma plataforma para preparar as hashtags.", "info");
+            return;
+        }
+        suggestButton.disabled = true;
+        suggestions.replaceChildren();
+        try {
+            const result = await requestJson("/api/hashtags/analyze", {
+                method: "POST",
+                body: JSON.stringify({
+                    tool_context: "edicao_video",
+                    platform: {
+                        youtube: "YT",
+                        tiktok: "TTK",
+                        instagram: "IG",
+                    }[platformSelect.value],
+                    title: title.value.trim(),
+                    keywords: description.value.trim(),
+                }),
+            });
+            const tags = [
+                ...result.niche_tags,
+                ...result.viral_tags,
+                ...result.platform_specific_tags,
+            ];
+            for (const tag of tags) {
+                const tagButton = document.createElement("button");
+                tagButton.type = "button";
+                tagButton.className = "hashtag-suggestion";
+                tagButton.textContent = tag;
+                tagButton.addEventListener("click", () => {
+                    const current = hashtags.value.split(/\s+/).filter(Boolean);
+                    if (!current.some((item) => item.toLowerCase() === tag.toLowerCase())) {
+                        hashtags.value = [...current, tag].join(" ");
+                    }
+                });
+                suggestions.append(tagButton);
+            }
+        } catch (error) {
+            showToast(error.message, "error");
+        } finally {
+            suggestButton.disabled = false;
+        }
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "publishing-modal-actions";
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "secondary-button";
+    cancelButton.textContent = "Cancelar";
+    cancelButton.addEventListener("click", closePublishingModal);
+    const publishButton = document.createElement("button");
+    publishButton.type = "submit";
+    publishButton.className = "primary-button";
+    publishButton.textContent = "Publicar";
+    publishButton.disabled = !connected.length;
+    actions.append(cancelButton, publishButton);
+    form.append(hashtagActions, actions);
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        publishButton.disabled = true;
+        const normalizedTags = hashtags.value
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((tag) => tag.startsWith("#") ? tag : `#${tag}`);
+        try {
+            const publishUrl = platformSelect.value === "instagram"
+                ? `/api/publicar/${clip.id}`
+                : `/api/clips/${clip.id}/publish`;
+            const result = await requestJson(publishUrl, {
+                method: "POST",
+                body: JSON.stringify({
+                    platform: platformSelect.value,
+                    title: title.value.trim(),
+                    description: description.value.trim(),
+                    hashtags: normalizedTags,
+                }),
+            });
+            closePublishingModal();
+            showToast(
+                result.message,
+                result.success ? "success" : "info",
+            );
+            await loadClipLibrary("edited");
+        } catch (error) {
+            showToast(error.message, "error");
+            publishButton.disabled = false;
+        }
+    });
+    modal.append(form);
+    title.focus();
+}
+
+function initializeStudioForms() {
+    document.querySelector("#search-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const query = document.querySelector("#search-query").value.trim();
+        if (query) void searchContent(query);
+    });
+    document.querySelector("#search-clear").addEventListener("click", () => {
+        document.querySelector("#search-query").value = "";
+        document.querySelector("#search-query").focus();
+    });
+    document.querySelector("#clear-active-clips").addEventListener("click", () => {
+        activeClipsRevision += 1;
+        state.activeClips = [];
+        state.activeClipsCount = 0;
+        state.analyzedClip = null;
+        state.suggestions = [];
+        document.querySelector("#clear-active-clips").disabled = true;
+        document.querySelector("#analyze-highlights-button").disabled = true;
+        renderClipGroups("active", [], "Lista ativa limpa. Os arquivos continuam disponíveis na biblioteca.");
+        document.querySelector("#suggestions-list").innerHTML =
+            '<p class="empty-note">Os destaques sugeridos aparecerão aqui.</p>';
+        showToast("Lista ativa limpa; os arquivos continuam arquivados.");
+    });
+    document.querySelector("#manual-clip-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!state.activeContext || !state.activeChannelId) {
+            showToast("Busque um conteúdo antes de criar um corte.", "error");
+            return;
+        }
+        const start = Number.parseInt(document.querySelector("#clip-start").value, 10);
+        const end = Number.parseInt(document.querySelector("#clip-end").value, 10);
+        if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) {
+            showToast("Informe um intervalo de corte válido.", "error");
+            return;
+        }
+        const button = document.querySelector("#create-clip-button");
+        button.disabled = true;
+        try {
+            const clip = await requestJson("/api/studio/clip/manual", {
+                method: "POST",
+                body: JSON.stringify({
+                    source_url: state.activeContext.stream_or_video_url,
+                    source_type: state.activeContext.is_live ? "live" : "vod",
+                    title: document.querySelector("#clip-title").value.trim(),
+                    start_sec: start,
+                    end_sec: end,
+                    channel_id: state.activeChannelId,
+                }),
+            });
+            notifyNewClips([clip]);
+            await Promise.all([loadActiveClips(), loadClipLibrary("captured")]);
+        } catch (error) {
+            showToast(error.message, "error");
+        } finally {
+            button.disabled = !state.activeChannelId || !state.activeContext
+                || !(state.activeContext.is_live || state.activeContext.content_type === "vod")
+                || !state.activeContext.stream_or_video_url;
+        }
+    });
+    document.querySelector("#analyze-highlights-button").addEventListener("click", async (event) => {
+        const clip = state.activeClips.find((item) => item.channel_id === state.activeChannelId && item.file_url);
+        if (!clip) {
+            showToast("Gere ou capture um clipe local antes da análise.", "error");
+            return;
+        }
+        const button = event.currentTarget;
+        button.disabled = true;
+        document.querySelector("#suggestions-list").innerHTML =
+            '<p class="empty-note">Analisando transcrição, áudio e cenas…</p>';
+        try {
+            const data = await requestJson("/api/studio/highlights/analyze", {
+                method: "POST",
+                body: JSON.stringify({ clip_id: clip.id, profile: "auto" }),
+            });
+            state.analyzedClip = clip;
+            state.suggestions = data.suggestions;
+            renderSuggestions(data.suggestions, clip);
+        } catch (error) {
+            document.querySelector("#suggestions-list").textContent = error.message;
+            showToast(error.message, "error");
+        } finally {
+            button.disabled = !state.aiEnabled || !state.activeClips.some((item) => item.channel_id === state.activeChannelId && item.file_url);
+        }
+    });
+    document.querySelectorAll("[data-refresh-clips]").forEach((button) => {
+        button.addEventListener("click", () => void loadClipLibrary(button.dataset.refreshClips));
+    });
+    document.querySelectorAll("[data-clip-platform]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const { clipStatus, clipPlatform } = button.dataset;
+            document
+                .querySelectorAll(`[data-clip-filters="${clipStatus}"] [data-clip-platform]`)
+                .forEach((filter) => {
+                    const active = filter === button;
+                    filter.classList.toggle("is-active", active);
+                    filter.setAttribute("aria-pressed", String(active));
+                });
+            void loadClipLibrary(clipStatus, clipPlatform);
+        });
+    });
+    document.querySelectorAll("[data-channel-filter]").forEach((select) => {
+        select.addEventListener("change", () => {
+            const status = select.dataset.channelFilter;
+            state.clipChannelFilters[status] = select.value;
+            void loadClipLibrary(status);
+        });
+    });
+    document.querySelectorAll("[data-connect-platform]").forEach((button) => {
+        button.addEventListener("click", () => {
+            void openConnectionModal(button.dataset.connectPlatform);
+        });
+    });
+    document.querySelectorAll("[data-disconnect-platform]").forEach((button) => {
+        button.addEventListener("click", () => {
+            void disconnectPlatform(button.dataset.disconnectPlatform, button);
+        });
+    });
+}
+
+function initializePlayer() {
+    window.addEventListener("cube:player-error", (event) => {
+        const key = event.detail?.channelKey;
+        if (key ? state.viewingExternal || key !== state.focusedKey : !state.viewingExternal) return;
+        document.querySelector("#source-description").textContent =
+            "Fonte selecionada; o formato pode não ser reproduzido neste navegador.";
+    });
+    window.addEventListener("cube:player-metadata", (event) => {
+        const key = event.detail?.channelKey;
+        if (key ? state.viewingExternal || key !== state.focusedKey : !state.viewingExternal) return;
+        const duration = Number(event.detail?.duration);
+        if (Number.isFinite(duration) && !state.activeContext?.is_live) {
+            document.querySelector("#media-duration").textContent = formatTime(duration);
+            document.querySelector("#clip-end").value =
+                String(Math.max(1, Math.floor(Math.min(duration, 30))));
+        }
+    });
+}
+
+function initializeServiceState() {
+    let firstServiceState = true;
+    window.addEventListener("cube:service-state", (event) => {
+        state.aiEnabled = Boolean(event.detail.ai_enabled);
+        state.chatEnabled = Boolean(event.detail.chat_analysis_enabled);
+        updateChatStream();
+        document.querySelector("#analyze-highlights-button").disabled =
+            !state.aiEnabled || !state.activeClips.some((clip) => clip.channel_id === state.activeChannelId && clip.file_url);
+        renderLivePanels();
+        if (firstServiceState) {
+            firstServiceState = false;
+            void loadActiveClips();
+        }
+    });
+    window.addEventListener("cube:ai-state", (event) => {
+        state.aiEnabled = Boolean(event.detail.enabled);
+        renderLivePanels();
+        document.querySelector("#analyze-highlights-button").disabled =
+            !state.aiEnabled || !state.activeClips.some((clip) => clip.channel_id === state.activeChannelId && clip.file_url);
+    });
+    window.addEventListener("cube:chat-state", (event) => {
+        state.chatEnabled = Boolean(event.detail.enabled);
+        updateChatStream();
+        state.recentMessages = [];
+        state.chatSpikes = [];
+        state.liveWatchChatWarning = "";
+        renderLivePanels();
+    });
+}
+
+function initializeToasts() {
+    window.addEventListener("cube:toast", (event) => {
+        showToast(event.detail?.message || "Concluído.", event.detail?.type);
+    });
+}
+
+async function initializeRecentChannels() {
+    const revision = recentChannelsRevision;
+    try {
+        const data = await requestJson("/api/studio/channels");
+        if (revision !== recentChannelsRevision) return;
+        state.recentChannels = data.channels.filter((channel) => !pendingChannelDeletions.has(channel.id));
+        renderRecentChannels();
+    } catch (error) {
+        if (revision !== recentChannelsRevision) return;
+        document.querySelector("#channel-chips").textContent = "Não foi possível carregar os canais pesquisados.";
+        showToast(error.message || "Não foi possível carregar os canais pesquisados.", "error");
+    }
+}
+
+initializeClipCarousels();
+initializeFeedAccordions();
+document.querySelector("#stream-layout-toggle").addEventListener("click", () => {
+    state.streamGrid = !state.streamGrid;
+    if (state.viewingExternal && state.focusedKey) {
+        state.viewingExternal = false;
+        const focused = state.activeStreams.find((stream) => stream.channel_key === state.focusedKey);
+        if (focused) activateContent(focused.context, focused.channel_id);
+    }
+    renderStreamPlayers();
+    renderStreamChips();
+});
+document.querySelector("#image-editor-choice").addEventListener("change", (event) => {
+    editorRegistry.setImageEditor(event.currentTarget.value);
+});
+initializeNavigation();
+initializeStudioForms();
+initializePlayer();
+initializeServiceState();
+updateLiveWatchPolling();
+initializeHashtagAnalyzer();
+initializeTelemetry();
+initializeToasts();
+void initializeRecentChannels();
