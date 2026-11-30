@@ -1,0 +1,9 @@
+flask
+yt-dlp
+psutil
+requests
+websocket-client
+python-dotenv
+faster-whisper
+opencv-python-headless
+numpy

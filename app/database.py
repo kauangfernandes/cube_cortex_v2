@@ -1,0 +1,186 @@
+"""Acesso ao banco SQLite local do Cube Cortex v2."""
+
+import sqlite3
+from pathlib import Path
+from types import TracebackType
+
+from config import DB_PATH
+
+
+class DatabaseManager:
+    """Gerencia uma conexão SQLite e seu ciclo de vida por contexto."""
+
+    def __init__(self, db_path: Path = DB_PATH) -> None:
+        self.db_path = db_path
+        self.connection: sqlite3.Connection | None = None
+
+    def __enter__(self) -> sqlite3.Connection:
+        self.connection = sqlite3.connect(self.db_path)
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA foreign_keys = ON")
+        return self.connection
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        if self.connection is None:
+            return
+
+        try:
+            if exc_type is None:
+                self.connection.commit()
+            else:
+                self.connection.rollback()
+        finally:
+            self.connection.close()
+            self.connection = None
+
+
+def init_db() -> None:
+    """Cria o esquema local e insere as configurações padrão."""
+    with DatabaseManager() as connection:
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS channels (
+                id INTEGER PRIMARY KEY,
+                platform TEXT NOT NULL
+                    CHECK (platform IN ('youtube', 'tiktok', 'twitch', 'instagram', 'kick')),
+                channel_url TEXT,
+                channel_handle TEXT,
+                channel_name TEXT,
+                avatar_url TEXT,
+                gameplay_crop_json TEXT,
+                facecam_crop_json TEXT,
+                is_live INTEGER NOT NULL DEFAULT 0,
+                current_stream_url TEXT,
+                last_checked_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS clips (
+                id INTEGER PRIMARY KEY,
+                channel_id INTEGER REFERENCES channels(id) ON DELETE SET NULL,
+                source_type TEXT NOT NULL CHECK (source_type IN ('live', 'vod')),
+                source_url TEXT,
+                title TEXT,
+                description TEXT,
+                ai_summary TEXT,
+                file_path TEXT,
+                edited_video_path TEXT,
+                thumbnail_path TEXT,
+                thumbnail_is_edited INTEGER NOT NULL DEFAULT 0,
+                gameplay_crop_json TEXT,
+                facecam_crop_json TEXT,
+                duration_seconds REAL,
+                status TEXT NOT NULL DEFAULT 'captured'
+                    CHECK (status IN ('captured', 'edited', 'published')),
+                hashtags_json TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS platform_connections (
+                platform TEXT PRIMARY KEY,
+                is_connected INTEGER NOT NULL DEFAULT 0,
+                account_name TEXT,
+                credentials_json TEXT,
+                updated_at TEXT
+            );
+
+            INSERT OR IGNORE INTO app_settings (key, value) VALUES
+                ('ai_enabled', '0'),
+                ('chat_analysis_enabled', '0'),
+                ('auto_edit_on_capture', '0'),
+                ('performance_profile', 'auto'),
+                ('whisper_model', 'base');
+            """
+        )
+        connection.commit()
+        _migrate_channel_platform_support(connection)
+        _migrate_channel_crops(connection)
+        _migrate_clip_metadata(connection)
+
+
+def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:
+    """Adiciona metadados sem modificar os clipes existentes."""
+    for column in ("description", "ai_summary", "edited_video_path",
+                   "gameplay_crop_json", "facecam_crop_json"):
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(clips)")}
+        if column in columns:
+            continue
+        try:
+            connection.execute(f"ALTER TABLE clips ADD COLUMN {column} TEXT")
+        except sqlite3.OperationalError:
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(clips)")}
+            if column not in columns:
+                raise
+
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(clips)")}
+    if "thumbnail_is_edited" not in columns:
+        connection.execute("ALTER TABLE clips ADD COLUMN thumbnail_is_edited INTEGER NOT NULL DEFAULT 0")
+        connection.execute("UPDATE clips SET thumbnail_is_edited = 1 WHERE thumbnail_path IS NOT NULL")
+
+
+def _migrate_channel_crops(connection: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(channels)")}
+    for column in ("gameplay_crop_json", "facecam_crop_json"):
+        if column not in columns:
+            connection.execute(f"ALTER TABLE channels ADD COLUMN {column} TEXT")
+
+
+def _migrate_channel_platform_support(connection: sqlite3.Connection) -> None:
+    """Rebuilds the channels table when a provider adds a supported platform."""
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channels'"
+    ).fetchone()
+    schema = str(row["sql"] or "").lower() if row is not None else ""
+    if "'instagram'" in schema and "'kick'" in schema:
+        return
+
+    connection.execute("PRAGMA foreign_keys = OFF")
+    try:
+        connection.execute("BEGIN")
+        connection.execute(
+            """
+            CREATE TABLE channels_new (
+                id INTEGER PRIMARY KEY,
+                platform TEXT NOT NULL
+                    CHECK (platform IN ('youtube', 'tiktok', 'twitch', 'instagram', 'kick')),
+                channel_url TEXT,
+                channel_handle TEXT,
+                channel_name TEXT,
+                avatar_url TEXT,
+                is_live INTEGER NOT NULL DEFAULT 0,
+                current_stream_url TEXT,
+                last_checked_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO channels_new (
+                id, platform, channel_url, channel_handle, channel_name, avatar_url,
+                is_live, current_stream_url, last_checked_at, created_at
+            )
+            SELECT
+                id, platform, channel_url, channel_handle, channel_name, avatar_url,
+                is_live, current_stream_url, last_checked_at, created_at
+            FROM channels
+            """
+        )
+        connection.execute("DROP TABLE channels")
+        connection.execute("ALTER TABLE channels_new RENAME TO channels")
+        connection.commit()
+    except sqlite3.Error:
+        connection.rollback()
+        raise
+    finally:
+        connection.execute("PRAGMA foreign_keys = ON")
