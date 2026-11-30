@@ -1,0 +1,246 @@
+"""Testes dos canais pesquisados e dos avatares dos provedores."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from flask import Flask
+
+from app.database import DatabaseManager, init_db
+from app.providers import InstagramProvider, KickProvider, TikTokProvider, TwitchProvider, YouTubeProvider
+from app.providers.base_provider import MediaContext, channel_avatar_url, enrich_channel_avatar
+from app.routes import clips_routes, studio_routes
+
+
+class ProviderAvatarTests(unittest.TestCase):
+    def test_metadata_avatars_and_fallbacks(self) -> None:
+        providers = [
+            (YouTubeProvider(), "https://youtube.com/@canal"),
+            (TwitchProvider(), "https://twitch.tv/canal"),
+            (TikTokProvider(), "https://tiktok.com/@canal"),
+            (InstagramProvider(), "https://instagram.com/canal"),
+        ]
+        for provider, url in providers:
+            with self.subTest(provider=type(provider).__name__):
+                context = provider._context_from_metadata(
+                    url,
+                    {
+                        "channel": "Canal & nome",
+                        "thumbnail": "https://example.test/thumbnail.jpg",
+                        "profile_image_url": "https://example.test/profile.jpg",
+                    },
+                )
+                self.assertEqual(context.avatar_url, "https://example.test/profile.jpg")
+                fallback = provider._context_from_metadata(url, {"channel": "Canal & nome"})
+                self.assertEqual(
+                    fallback.avatar_url,
+                    "https://ui-avatars.com/api/?name=Canal%20%26%20nome&background=161b26&color=00e5ff",
+                )
+
+        kick = KickProvider()
+        self.assertEqual(
+            kick._context_from_api("canal", {"user": {"profile_pic": "https://example.test/kick.jpg"}}).avatar_url,
+            "https://example.test/kick.jpg",
+        )
+        self.assertIn("name=canal", kick._fallback_context("https://kick.com/canal", "canal").avatar_url)
+        self.assertIn(
+            "name=canal",
+            kick._context_from_ytdlp("https://kick.com/canal", "canal", {}).avatar_url,
+        )
+
+    def test_provider_fallback_contexts_have_avatars(self) -> None:
+        cases = [
+            YouTubeProvider()._fallback_context("https://youtube.com/@canal", "@canal"),
+            TwitchProvider()._fallback_context("https://twitch.tv/canal"),
+            TikTokProvider()._fallback_context("https://tiktok.com/@canal"),
+            InstagramProvider()._fallback_context("https://instagram.com/canal"),
+        ]
+        for context in cases:
+            with self.subTest(platform=context.platform):
+                self.assertIn("name=canal", context.avatar_url)
+
+    def test_video_thumbnail_is_not_mistaken_for_a_profile(self) -> None:
+        metadata = {
+            "duration": 30,
+            "thumbnail": "https://example.test/video.jpg",
+            "uploader_url": "https://www.youtube.com/@canal",
+        }
+        self.assertIn("ui-avatars.com", channel_avatar_url(metadata, "Canal"))
+        with patch("yt_dlp.YoutubeDL") as youtube_dl:
+            youtube_dl.return_value.__enter__.return_value.extract_info.return_value = {
+                "thumbnails": [
+                    {"id": "banner", "url": "https://example.test/banner.jpg"},
+                    {"id": "avatar_uncropped", "url": "https://example.test/profile.jpg"},
+                ]
+            }
+            enriched = enrich_channel_avatar(metadata, {"www.youtube.com"})
+        self.assertEqual(channel_avatar_url(enriched, "Canal"), "https://example.test/profile.jpg")
+        youtube_dl.return_value.__enter__.return_value.extract_info.assert_called_once_with(
+            "https://www.youtube.com/@canal", download=False,
+        )
+
+        instagram = InstagramProvider()._context_from_metadata(
+            "https://instagram.com/reel/123",
+            {"channel": "Canal", "thumbnail": "https://example.test/reel.jpg"},
+        )
+        self.assertIn("ui-avatars.com", instagram.avatar_url)
+
+    def test_profile_lookup_failure_uses_generated_avatar(self) -> None:
+        from yt_dlp.utils import DownloadError
+
+        metadata = {
+            "duration": 30,
+            "uploader_url": "https://www.youtube.com/@canal",
+            "thumbnail": "https://example.test/video.jpg",
+        }
+        with patch("yt_dlp.YoutubeDL") as youtube_dl:
+            youtube_dl.return_value.__enter__.return_value.extract_info.side_effect = DownloadError("offline")
+            enriched = enrich_channel_avatar(metadata, {"www.youtube.com"})
+        self.assertIn("name=Canal", channel_avatar_url(enriched, "Canal"))
+
+
+class StudioChannelRouteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        path = Path(self.directory.name) / "studio.db"
+        factory = lambda: DatabaseManager(path)
+        with patch("app.database.DatabaseManager", factory):
+            init_db()
+        patcher = patch("app.routes.studio_routes.DatabaseManager", factory)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        clips_patcher = patch("app.routes.clips_routes.DatabaseManager", factory)
+        clips_patcher.start()
+        self.addCleanup(clips_patcher.stop)
+        self.factory = factory
+        app = Flask(__name__)
+        app.register_blueprint(studio_routes.studio_bp)
+        app.register_blueprint(clips_routes.clips_bp)
+        self.client = app.test_client()
+
+    def test_gameplay_layout_is_persisted_and_returned_in_clip_metadata(self) -> None:
+        with self.factory() as connection:
+            clip_id = connection.execute(
+                "INSERT INTO clips (source_type, title) VALUES ('vod', 'Gameplay')"
+            ).lastrowid
+        layout = {
+            "gameplay_crop": {"x": 0.1, "y": 0.0, "width": 0.8, "height": 1.0},
+            "facecam_crop": {"x": 0.0, "y": 0.0, "width": 0.25, "height": 0.3},
+        }
+        response = self.client.post(f"/api/clips/{clip_id}/gameplay-layout", json=layout)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["data"], layout)
+        media = self.client.get("/api/clips").json["data"]["clips"][0]["media"]
+        self.assertEqual(media["gameplay_crop"], layout["gameplay_crop"])
+        self.assertEqual(media["facecam_crop"], layout["facecam_crop"])
+        self.assertEqual(self.client.post("/api/clips/999/gameplay-layout", json=layout).status_code, 404)
+
+    def test_gameplay_layout_rejects_invalid_rectangles_without_updating(self) -> None:
+        with self.factory() as connection:
+            clip_id = connection.execute(
+                "INSERT INTO clips (source_type, title) VALUES ('vod', 'Gameplay')"
+            ).lastrowid
+        valid = {"x": 0, "y": 0, "width": 0.5, "height": 0.5}
+        invalid_rectangles = [
+            {"x": -0.1, "y": 0, "width": 0.5, "height": 0.5},
+            {"x": 0.9, "y": 0, "width": 0.5, "height": 0.5},
+            {"x": 0, "y": 0, "width": 0, "height": 0.5},
+            {"x": True, "y": 0, "width": 0.5, "height": 0.5},
+            {"x": 0, "y": 0, "width": float("nan"), "height": 0.5},
+        ]
+        for invalid in invalid_rectangles:
+            with self.subTest(invalid=invalid):
+                response = self.client.post(
+                    f"/api/clips/{clip_id}/gameplay-layout",
+                    json={"gameplay_crop": valid, "facecam_crop": invalid},
+                )
+                self.assertEqual(response.status_code, 400)
+        media = self.client.get("/api/clips").json["data"]["clips"][0]["media"]
+        self.assertIsNone(media["gameplay_crop"])
+        self.assertIsNone(media["facecam_crop"])
+
+    def test_search_saves_updates_and_lists_channel(self) -> None:
+        context = MediaContext(
+            platform="twitch",
+            content_type="channel",
+            media_id="",
+            title="Canal",
+            channel_name="Canal",
+            channel_handle="canal",
+            avatar_url="https://example.test/old.jpg",
+            stream_or_video_url="https://example.test/stream.m3u8",
+            is_live=False,
+            duration_seconds=0,
+            chat_available=False,
+            raw_metadata={},
+        )
+        with patch.object(studio_routes._provider_registry, "resolve", return_value=context), \
+                patch.object(studio_routes._live_engine, "add_or_focus_stream"):
+            first = self.client.post("/api/studio/search", json={"query": "twitch.tv/canal"})
+            context.avatar_url = "https://example.test/new.jpg"
+            second = self.client.post("/api/studio/search", json={"query": "twitch.tv/canal"})
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        channel_id = first.json["data"]["channel_id"]
+        self.assertEqual(second.json["data"]["channel_id"], channel_id)
+        expected = [{
+            "id": channel_id,
+            "platform": "twitch",
+            "channel_name": "Canal",
+            "channel_handle": "canal",
+            "channel_url": "https://www.twitch.tv/canal",
+            "avatar_url": "https://example.test/new.jpg",
+        }]
+        self.assertEqual(second.json["data"]["channels"], expected)
+        self.assertEqual(self.client.get("/api/studio/channels").json["data"]["channels"], expected)
+
+    def test_delete_preserves_clip_and_reports_missing_channel(self) -> None:
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Teste')"
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO clips (channel_id, source_type, title) VALUES (?, 'vod', 'Guardado')",
+                (channel_id,),
+            )
+        response = self.client.delete(f"/api/studio/channels/{channel_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, {"ok": True})
+        with self.factory() as connection:
+            clip = connection.execute("SELECT title, channel_id FROM clips").fetchone()
+            self.assertEqual(clip["title"], "Guardado")
+            self.assertIsNone(clip["channel_id"])
+        self.assertEqual(self.client.get("/api/studio/channels").json["data"]["channels"], [])
+        self.assertEqual(self.client.delete(f"/api/studio/channels/{channel_id}").status_code, 404)
+
+    def test_clip_library_returns_channel_metadata_and_unassigned_clips(self) -> None:
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name, channel_handle, avatar_url) VALUES (?, ?, ?, ?)",
+                ("kick", "Streamer", "streamer", "https://example.test/avatar.jpg"),
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO clips (channel_id, source_type, title, status) VALUES (?, 'live', 'Com canal', 'captured')",
+                (channel_id,),
+            )
+            connection.execute(
+                "INSERT INTO clips (source_type, title, status) VALUES ('vod', 'Avulso', 'captured')"
+            )
+        clips = self.client.get("/api/clips?status=captured").json["data"]["clips"]
+        by_title = {clip["title"]: clip for clip in clips}
+        channel = by_title["Com canal"]
+        self.assertEqual((channel["channel_id"], channel["channel_name"], channel["channel_handle"],
+                          channel["channel_platform"], channel["channel_avatar"], channel["platform"]),
+                         (channel_id, "Streamer", "streamer", "kick", "https://example.test/avatar.jpg", "kick"))
+        unassigned = by_title["Avulso"]
+        self.assertEqual(unassigned["channel_name"], "Sem canal / Avulso")
+        self.assertIsNone(unassigned["channel_platform"])
+        self.assertIsNone(unassigned["channel_avatar"])
+        self.assertEqual(len(self.client.get("/api/clips?status=captured&platform=kick").json["data"]["clips"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
