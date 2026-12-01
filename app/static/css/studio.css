@@ -3536,3 +3536,64 @@ button.toast-main {
 .pub-status-scheduled { color: var(--cyan); }
 .pub-queue-actions a { color: var(--cyan); }
 @media (max-width: 640px) { .pub-clip-bar { grid-template-columns: 1fr; } }
+
+/* Botão fechar padrão */
+.btn-icon-close {
+    display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; cursor: pointer;
+    border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(255, 255, 255, 0.04);
+    color: var(--muted); font-size: 1rem; transition: background 0.18s, color 0.18s, border-color 0.18s;
+}
+.btn-icon-close:hover, .btn-icon-close:focus-visible {
+    background: rgba(255, 109, 131, 0.14); border-color: var(--red); color: var(--text); outline: none;
+}
+
+/* Cores oficiais das marcas */
+.pf-youtube { color: #ff0033; }
+.pf-tiktok { color: #00f2ea; text-shadow: 1px 1px 0 #ff0050; }
+.pf-instagram {
+    background: linear-gradient(45deg, #f58529, #e1306c 55%, #c13584);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.pf-twitch { color: #9146ff; }
+.pf-bg-youtube { background: rgba(255, 0, 51, 0.14); }
+.pf-bg-tiktok { background: linear-gradient(135deg, rgba(0, 242, 234, 0.16), rgba(255, 0, 80, 0.16)); }
+.pf-bg-instagram { background: linear-gradient(135deg, rgba(245, 133, 41, 0.2), rgba(225, 48, 108, 0.25)); }
+.youtube-symbol { color: #ff0033; font-size: 22px; }
+.tiktok-symbol { color: #00f2ea; font-size: 22px; }
+.instagram-symbol { color: #e1306c; font-size: 22px; }
+.twitch-symbol { color: #9146ff; font-size: 22px; }
+.pub-filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Modal de credenciais */
+.social-auth-overlay {
+    position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px;
+    background: rgba(5, 7, 12, 0.7); backdrop-filter: blur(6px);
+}
+.social-auth-overlay[hidden] { display: none; }
+.social-auth-window {
+    width: min(560px, 100%); max-height: 92vh; overflow-y: auto; display: grid; gap: 16px; padding: 22px;
+    border: 1px solid var(--line-strong); border-radius: 16px;
+    background: linear-gradient(160deg, rgba(24, 30, 43, 0.92), rgba(16, 20, 29, 0.92));
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); backdrop-filter: blur(18px);
+}
+.social-auth-header { display: flex; align-items: center; gap: 12px; }
+.social-auth-header h2 { flex: 1; margin: 0; font-size: 1.15rem; }
+.social-auth-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; font-size: 22px; }
+.social-auth-guide {
+    padding: 14px 16px; border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 12px; background: var(--cyan-soft);
+}
+.social-auth-guide h3 { margin: 0 0 8px; font-size: 0.95rem; }
+.social-auth-guide ol { margin: 0 0 10px; padding-left: 20px; display: grid; gap: 6px; font-size: 0.88rem; color: var(--muted); }
+.social-auth-links { display: flex; flex-wrap: wrap; gap: 14px; }
+.social-auth-links a { color: var(--cyan); font-size: 0.88rem; text-decoration: none; }
+.social-auth-links a:hover { text-decoration: underline; }
+.social-auth-form, #social-auth-fields { display: grid; gap: 14px; }
+.social-auth-form input, .social-auth-form textarea {
+    width: 100%; background: var(--panel-soft); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; font: inherit;
+}
+.social-auth-form textarea { resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; }
+.social-auth-form input:focus, .social-auth-form textarea:focus { outline: none; border-color: var(--cyan); }
+.social-auth-secret { display: flex; gap: 8px; align-items: center; }
+.social-auth-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.social-auth-actions .primary-button { margin-left: auto; }

@@ -140,6 +140,9 @@ def save_account(platform: str) -> tuple[Response, int]:
         return _ok({"platform": platform, "status": "disconnected"})
 
     stored = {k: v for k, v in credentials.items() if k not in _FILE_CREDENTIAL_KEYS}
+    if not stored and not any(k in credentials for k in _FILE_CREDENTIAL_KEYS):
+        with DatabaseManager() as connection:
+            stored = _account_credentials(connection, platform)
     if platform == "youtube" and action == "connect":
         credentials_dir = Path(publisher.token_path).parent
         try:

@@ -1516,8 +1516,10 @@ function createPublishingModal(title, subtitle) {
     heading.append(headingTitle, headingSubtitle);
     const closeButton = document.createElement("button");
     closeButton.type = "button";
-    closeButton.className = "icon-button";
-    closeButton.textContent = "Fechar";
+    closeButton.className = "btn-icon-close";
+    closeButton.title = "Fechar";
+    closeButton.setAttribute("aria-label", "Fechar");
+    closeButton.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
     closeButton.addEventListener("click", closePublishingModal);
     header.append(heading, closeButton);
     modal.append(header);

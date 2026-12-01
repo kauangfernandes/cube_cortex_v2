@@ -63,7 +63,7 @@ export class GameplayPreEditor {
             <section class="gameplay-modal" role="dialog" aria-modal="true" aria-labelledby="gameplay-title">
                 <header class="editor-modal-header">
                     <h2 id="gameplay-title">Pré-editor Gameplay</h2>
-                    <button class="icon-button" type="button" data-close aria-label="Fechar">×</button>
+                    <button class="btn-icon-close" type="button" data-close title="Fechar" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </header>
                 <div class="gameplay-content">
                     <div class="gameplay-source-column">

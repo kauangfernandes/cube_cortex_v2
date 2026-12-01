@@ -33,19 +33,20 @@ class InstagramPublisher(BasePublisher):
     def validate_credentials(self, credentials: dict) -> tuple[bool, str]:
         if not isinstance(credentials, dict):
             return False, "As credenciais do Instagram devem ser um objeto."
-        access_token, user_id = self._environment_credentials()
+        access_token, user_id = self._resolve_credentials(credentials)
         if not access_token or not user_id:
             return (
                 False,
-                "Instagram ainda não configurado. Defina IG_ACCESS_TOKEN e IG_USER_ID no .env.",
+                "Instagram ainda não configurado. Informe IG User ID e Access Token "
+                "(ou defina IG_ACCESS_TOKEN e IG_USER_ID no .env).",
             )
-        return True, "Credenciais do Instagram configuradas no .env."
+        return True, "Credenciais do Instagram configuradas."
 
     title_limit = caption_limit
     description_limit = caption_limit
 
     def is_authenticated(self, credentials: dict) -> bool:
-        return all(self._environment_credentials())
+        return all(self._resolve_credentials(credentials))
 
     def format_metadata(
         self,
@@ -117,7 +118,7 @@ class InstagramPublisher(BasePublisher):
                 f"A legenda do Instagram excede {self.caption_limit} caracteres.",
             )
 
-        access_token, user_id = self._environment_credentials()
+        access_token, user_id = self._resolve_credentials(credentials)
         api_version = os.getenv("IG_GRAPH_API_VERSION", "v27.0")
         if not re.fullmatch(r"v\d+\.\d+", api_version):
             return PublishResult(
@@ -194,6 +195,15 @@ class InstagramPublisher(BasePublisher):
             )
         except _InstagramAPIError as exc:
             return PublishResult(False, self.platform, None, None, str(exc))
+
+    @classmethod
+    def _resolve_credentials(cls, credentials: dict) -> tuple[str, str]:
+        """Prefere credenciais salvas na conta; usa o .env como fallback."""
+        env_token, env_user = cls._environment_credentials()
+        saved = credentials if isinstance(credentials, dict) else {}
+        token = str(saved.get("access_token") or "").strip() or env_token
+        user_id = str(saved.get("ig_user_id") or "").strip() or env_user
+        return token, user_id
 
     @staticmethod
     def _environment_credentials() -> tuple[str, str]:

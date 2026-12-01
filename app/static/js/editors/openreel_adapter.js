@@ -243,7 +243,7 @@ function buildEditorModal() {
                 <output data-zoom>100%</output>
                 <button class="secondary-button" type="button" data-zoom-in aria-label="Aumentar zoom">+</button>
                 <button class="primary-button" type="submit" form="reel-edit-form" data-export>Exportar Vídeo Editado</button>
-                <button class="icon-button" type="button" data-close-editor aria-label="Fechar editor">×</button>
+                <button class="btn-icon-close" type="button" data-close-editor title="Fechar" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </header>
             <div class="reel-workspace">
                 <nav class="reel-sidebar" aria-label="Ferramentas de vídeo">

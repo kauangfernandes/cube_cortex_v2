@@ -202,6 +202,21 @@ class PublicationRoutesTests(unittest.TestCase):
             self.client.post("/api/publications/accounts/twitch", json={}).status_code, 404
         )
 
+    def test_instagram_account_accepts_pasted_user_id_and_token(self) -> None:
+        with patch.dict("os.environ", {"IG_ACCESS_TOKEN": "", "IG_USER_ID": ""}):
+            saved = self.client.post(
+                "/api/publications/accounts/instagram",
+                json={
+                    "handle": "@krausverse",
+                    "credentials": {"ig_user_id": "123", "access_token": "tok"},
+                },
+            )
+            self.assertEqual(saved.json["data"]["status"], "connected")
+            kept = self.client.post(
+                "/api/publications/accounts/instagram", json={"action": "test", "credentials": {}}
+            )
+        self.assertTrue(kept.json["data"]["authenticated"])
+
     def test_adapt_copy_respects_platform_limits(self) -> None:
         response = self.client.post(
             "/api/publications/adapt", json={"clip_id": 1, "platform": "tiktok"}

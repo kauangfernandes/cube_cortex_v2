@@ -1,7 +1,7 @@
 const PLATFORMS = {
-    youtube: { label: "YouTube Shorts", symbol: "YT", captionLabel: "Descrição" },
-    tiktok: { label: "TikTok", symbol: "♪", captionLabel: "Descrição (não usada no TikTok)" },
-    instagram: { label: "Instagram Reels", symbol: "IG", captionLabel: "Legenda" },
+    youtube: { label: "YouTube Shorts", icon: "fa-brands fa-youtube", captionLabel: "Descrição" },
+    tiktok: { label: "TikTok", icon: "fa-brands fa-tiktok", captionLabel: "Descrição (não usada no TikTok)" },
+    instagram: { label: "Instagram Reels", icon: "fa-brands fa-instagram", captionLabel: "Legenda" },
 };
 const STATUS_LABELS = {
     draft: "Rascunho",
@@ -10,6 +10,13 @@ const STATUS_LABELS = {
     published: "Publicado",
     failed: "Falha",
 };
+function brandIcon(platform) {
+    const icon = document.createElement("i");
+    icon.className = `${PLATFORMS[platform].icon} pf-${platform}`;
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+}
+
 const SHORTS_TAG = "#Shorts";
 
 const ui = { clips: [], drafts: {}, activeTab: "youtube", clipId: null };
@@ -158,7 +165,7 @@ async function loadAccounts() {
         const dot = document.createElement("span");
         dot.className = `pub-dot${account.connected ? " is-on" : ""}`;
         const name = document.createElement("h3");
-        name.textContent = `${meta.symbol} ${meta.label}`;
+        name.append(brandIcon(account.platform), ` ${meta.label}`);
         const state = document.createElement("span");
         state.className = "connection-state";
         state.classList.toggle("is-connected", account.connected);
@@ -169,40 +176,200 @@ async function loadAccounts() {
         const configure = document.createElement("button");
         configure.type = "button";
         configure.className = "secondary-button";
-        configure.textContent = "Configurar tokens / OAuth";
-        configure.addEventListener("click", () => void configureAccount(account));
+        configure.textContent = account.connected ? "Configurar Token" : "Conectar";
+        configure.addEventListener("click", () => openAuthModal(account));
         card.append(dot, name, state, detail, configure);
         grid.append(card);
     }
 }
 
-async function configureAccount(account) {
-    const hints = {
-        youtube: "Cole o JSON do token OAuth2 (será salvo em storage/credentials/youtube_token.json). Deixe vazio para usar o arquivo já existente.",
-        tiktok: "Cole o access_token OAuth2 do TikTok Content Posting API.",
-        instagram: "O Instagram usa IG_ACCESS_TOKEN e IG_USER_ID do arquivo .env. Informe apenas o nome da conta.",
-    };
-    const value = window.prompt(hints[account.platform], "");
-    if (value === null) return;
+const AUTH_GUIDES = {
+    youtube: {
+        title: "YouTube Data API v3",
+        steps: [
+            "No Google Cloud Console, ative a YouTube Data API v3 e crie uma credencial OAuth (aplicativo para computador).",
+            "Cole abaixo o JSON do client_secret ou do token OAuth2 gerado após autorizar a conta.",
+        ],
+        links: [
+            ["Google Cloud Console", "https://console.cloud.google.com/apis/library/youtube.googleapis.com"],
+            ["Documentação OAuth", "https://developers.google.com/youtube/v3/getting-started"],
+        ],
+        fields: [{ key: "credentials_json", label: "JSON do client_secret ou token OAuth2", textarea: true }],
+    },
+    tiktok: {
+        title: "TikTok Content Posting API",
+        steps: [
+            "No TikTok for Developers, crie o app e habilite o produto Content Posting API com os escopos video.upload e video.publish.",
+            "Cole o Client Key e o Access Token obtido após autorizar a conta.",
+        ],
+        links: [
+            ["TikTok for Developers", "https://developers.tiktok.com/apps/"],
+            ["Guia da API", "https://developers.tiktok.com/doc/content-posting-api-get-started"],
+        ],
+        fields: [
+            { key: "client_key", label: "Client Key" },
+            { key: "access_token", label: "Access Token", secret: true },
+        ],
+    },
+    instagram: {
+        title: "Instagram Graph API (Reels)",
+        steps: [
+            "No Meta for Developers, conecte uma conta Criador/Business e copie o IG User ID da conta.",
+            "Gere um Access Token de longa duração com permissão de publicação e cole abaixo.",
+        ],
+        links: [
+            ["Meta for Developers", "https://developers.facebook.com/apps/"],
+            ["Documentação de Reels", "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/content-publishing"],
+        ],
+        fields: [
+            { key: "ig_user_id", label: "IG User ID" },
+            { key: "access_token", label: "Access Token de longa duração", secret: true },
+        ],
+    },
+};
+
+const authState = { platform: null, inputs: {}, account: null };
+
+function closeAuthModal() {
+    $("#social-auth-modal").hidden = true;
+    authState.platform = null;
+}
+
+function secretField(field, input) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "social-auth-secret";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "btn-icon-close";
+    toggle.title = "Mostrar ou ocultar";
+    toggle.setAttribute("aria-label", "Mostrar ou ocultar");
+    toggle.innerHTML = '<i class="fa-solid fa-eye" aria-hidden="true"></i>';
+    toggle.addEventListener("click", () => {
+        const hidden = input.type === "password";
+        input.type = hidden ? "text" : "password";
+        toggle.firstElementChild.className = `fa-solid ${hidden ? "fa-eye-slash" : "fa-eye"}`;
+    });
+    wrapper.append(input, toggle);
+    return wrapper;
+}
+
+function openAuthModal(account) {
+    const guide = AUTH_GUIDES[account.platform];
+    authState.platform = account.platform;
+    authState.account = account;
+    authState.inputs = {};
+    $("#social-auth-title").textContent = guide.title;
+    const icon = $("#social-auth-icon");
+    icon.replaceChildren(brandIcon(account.platform));
+    icon.className = `social-auth-icon pf-bg-${account.platform}`;
+    $("#social-auth-steps").replaceChildren(...guide.steps.map((step) => {
+        const item = document.createElement("li");
+        item.textContent = step;
+        return item;
+    }));
+    $("#social-auth-links").replaceChildren(...guide.links.map(([label, url]) => {
+        const link = document.createElement("a");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.innerHTML = '<i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> ';
+        link.append(label);
+        return link;
+    }));
+    $("#social-auth-handle").value = account.handle || account.account_name || "";
+    const fields = $("#social-auth-fields");
+    fields.replaceChildren();
+    for (const field of guide.fields) {
+        const label = document.createElement("label");
+        label.className = "field-label";
+        label.append(field.label);
+        const input = document.createElement(field.textarea ? "textarea" : "input");
+        if (field.textarea) input.rows = 5;
+        else input.type = field.secret ? "password" : "text";
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        input.placeholder = account.connected ? "Já salvo — deixe vazio para manter" : "";
+        authState.inputs[field.key] = input;
+        label.append(field.secret ? secretField(field, input) : input);
+        fields.append(label);
+    }
+    $("#social-auth-disconnect").hidden = !account.connected && account.status !== "connected";
+    $("#social-auth-modal").hidden = false;
+    $("#social-auth-handle").focus();
+}
+
+function collectCredentials() {
     const credentials = {};
-    const text = value.trim();
+    for (const [key, input] of Object.entries(authState.inputs)) {
+        const value = input.value.trim();
+        if (!value) continue;
+        if (key !== "credentials_json") {
+            credentials[key] = value;
+            continue;
+        }
+        const parsed = JSON.parse(value);
+        const app = parsed.installed || parsed.web;
+        if (app) {
+            credentials.client_secret_json = parsed;
+            credentials.client_id = app.client_id;
+            credentials.client_secret = app.client_secret;
+        } else {
+            credentials.token_json = parsed;
+            credentials.client_id = parsed.client_id;
+            credentials.client_secret = parsed.client_secret;
+        }
+    }
+    return credentials;
+}
+
+async function submitAuthModal(event) {
+    event.preventDefault();
+    const platform = authState.platform;
+    const save = $("#social-auth-save");
+    let credentials;
     try {
-        if (text && account.platform === "youtube") credentials.token_json = JSON.parse(text);
-        if (text && account.platform === "tiktok") credentials.access_token = text;
+        credentials = collectCredentials();
     } catch {
-        api.showToast("JSON inválido.", "error");
+        api.showToast("O JSON informado é inválido.", "error");
         return;
     }
+    const handle = $("#social-auth-handle").value.trim();
+    const body = { account_name: handle, handle, credentials };
+    save.disabled = true;
     try {
-        const result = await api.requestJson(`/api/publications/accounts/${account.platform}`, {
+        const url = `/api/publications/accounts/${platform}`;
+        const test = await api.requestJson(url, { method: "POST", body: JSON.stringify({ ...body, action: "test" }) });
+        if (!test.valid) {
+            api.showToast(test.message, "error");
+            return;
+        }
+        const saved = await api.requestJson(url, { method: "POST", body: JSON.stringify({ ...body, action: "connect" }) });
+        api.showToast(
+            saved.status === "connected" ? "Conexão testada e salva." : `Salvo em modo assistido: ${saved.message}`,
+            saved.status === "connected" ? "success" : "info",
+        );
+        closeAuthModal();
+        await loadAccounts();
+    } catch (error) {
+        api.showToast(error.message, "error");
+    } finally {
+        save.disabled = false;
+    }
+}
+
+async function disconnectAuthAccount() {
+    const platform = authState.platform;
+    try {
+        await api.requestJson(`/api/publications/accounts/${platform}`, {
             method: "POST",
-            body: JSON.stringify({ action: "connect", account_name: account.account_name || PLATFORMS[account.platform].label, credentials }),
+            body: JSON.stringify({ action: "disconnect" }),
         });
-        api.showToast(result.message || "Conta atualizada.");
+        api.showToast("Conta desconectada.");
+        closeAuthModal();
+        await loadAccounts();
     } catch (error) {
         api.showToast(error.message, "error");
     }
-    await loadAccounts();
 }
 
 function buildPayload(scheduledAt) {
@@ -307,7 +474,7 @@ function queueCard(item) {
     const card = document.createElement("article");
     card.className = `surface-card pub-queue-item is-${item.status}`;
     const head = document.createElement("strong");
-    head.textContent = `${PLATFORMS[item.platform].label} — ${item.clip_title || `Clipe #${item.clip_id}`}`;
+    head.append(brandIcon(item.platform), ` ${PLATFORMS[item.platform].label} — ${item.clip_title || `Clipe #${item.clip_id}`}`);
     const badge = document.createElement("span");
     badge.className = `pub-status pub-status-${item.status}`;
     badge.textContent = STATUS_LABELS[item.status] || item.status;
@@ -359,7 +526,8 @@ function queueCard(item) {
 
 async function loadQueue() {
     const params = new URLSearchParams();
-    if ($("#pub-filter-platform").value) params.set("platform", $("#pub-filter-platform").value);
+    const activePlatform = $("#pub-filter-platform .is-active")?.dataset.pubPlatform;
+    if (activePlatform) params.set("platform", activePlatform);
     if ($("#pub-filter-status").value) params.set("status", $("#pub-filter-status").value);
     const data = await api.requestJson(`/api/publications?${params}`);
     const list = $("#pub-queue-list");
@@ -406,7 +574,24 @@ export function initializePublications(helpers) {
     $("#pub-publish-now").addEventListener("click", (event) => void guarded(event.currentTarget, publishNow));
     $("#pub-schedule-btn").addEventListener("click", (event) => void guarded(event.currentTarget, schedule));
     $("#pub-assisted").addEventListener("click", (event) => void guarded(event.currentTarget, copyAndOpenFolder));
-    $("#pub-filter-platform").addEventListener("change", () => void loadQueue());
+    $("#pub-filter-platform").addEventListener("click", (event) => {
+        const chip = event.target.closest("[data-pub-platform]");
+        if (!chip) return;
+        document.querySelectorAll("#pub-filter-platform button").forEach((button) => {
+            button.classList.toggle("is-active", button === chip);
+            button.setAttribute("aria-pressed", String(button === chip));
+        });
+        void loadQueue();
+    });
     $("#pub-filter-status").addEventListener("change", () => void loadQueue());
+    $("#social-auth-close").addEventListener("click", closeAuthModal);
+    $("#social-auth-form").addEventListener("submit", (event) => void submitAuthModal(event));
+    $("#social-auth-disconnect").addEventListener("click", () => void disconnectAuthAccount());
+    $("#social-auth-modal").addEventListener("click", (event) => {
+        if (event.target.id === "social-auth-modal") closeAuthModal();
+    });
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !$("#social-auth-modal").hidden) closeAuthModal();
+    });
     $("#pub-composer-form").addEventListener("submit", (event) => event.preventDefault());
 }

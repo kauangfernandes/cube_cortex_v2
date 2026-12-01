@@ -223,7 +223,7 @@ export class KonvaAdapter {
                         </label>
                         <button class="primary-button" type="button" data-save>Salvar Capa</button>
                     </div>
-                    <button class="icon-button" type="button" data-close-editor aria-label="Fechar editor">×</button>
+                    <button class="btn-icon-close" type="button" data-close-editor title="Fechar" aria-label="Fechar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </header>
                 <div class="konva-editor-content">
                     <nav class="konva-sidebar" aria-label="Ferramentas da capa">
