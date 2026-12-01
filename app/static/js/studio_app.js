@@ -1606,6 +1606,15 @@ function initializeStudioForms() {
 }
 
 function initializePlayer() {
+    let twitchIpWarningShown = false;
+    window.addEventListener("cube:twitch-ip-parent", () => {
+        if (twitchIpWarningShown) return;
+        twitchIpWarningShown = true;
+        showToast(
+            "A Twitch não permite o player incorporado neste endereço IP. Acesse https://cubecortex.local:5000 para assistir.",
+            "info",
+        );
+    });
     window.addEventListener("cube:player-error", (event) => {
         const key = event.detail?.channelKey;
         if (key ? state.viewingExternal || key !== state.focusedKey : !state.viewingExternal) return;

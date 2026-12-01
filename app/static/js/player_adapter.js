@@ -40,11 +40,15 @@ export class PlayerAdapter {
 
         if (platform === "twitch") {
             const mediaId = String(context.media_id || "").trim();
+            const hostname = window.location.hostname;
+            const isIp = hostname.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
             const params = new URLSearchParams({
-                parent: window.location.hostname,
                 autoplay: "true",
                 muted: "true",
             });
+            const parents = new Set(["cubecortex.local", "localhost"]);
+            if (hostname && !isIp) parents.add(hostname);
+            for (const parent of parents) params.append("parent", parent);
             if (context.content_type === "vod" && mediaId) {
                 params.set("video", mediaId);
             } else {
@@ -62,6 +66,7 @@ export class PlayerAdapter {
                 "autoplay; encrypted-media; picture-in-picture",
                 container,
             );
+            if (isIp) window.dispatchEvent(new CustomEvent("cube:twitch-ip-parent"));
             return;
         }
 
