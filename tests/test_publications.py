@@ -277,9 +277,15 @@ class PublicationRoutesTests(unittest.TestCase):
                 "access_token": "real-token", "refresh_token": "rt", "expires_in": 86400, "open_id": "o",
             }})()
             with patch("app.publishers.tiktok_publisher.requests.post", return_value=reply) as post:
-                done = self.client.get(f"/api/publications/accounts/tiktok/callback?code=abc&state={state}")
+                done = self.client.get(
+                    f"/api/publications/accounts/tiktok/callback?code=abc&state={state}",
+                    base_url="http://localhost:5000",
+                )
             self.assertEqual(done.status_code, 200)
             form = post.call_args.kwargs["data"]
+            self.assertEqual(
+                form["redirect_uri"], "http://127.0.0.1:5000/api/publications/accounts/tiktok/callback"
+            )
             self.assertEqual(
                 (form["grant_type"], form["code"], form["client_secret"]), ("authorization_code", "abc", "cs")
             )
