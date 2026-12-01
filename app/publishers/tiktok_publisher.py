@@ -9,6 +9,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from app.publishers.base_publisher import BasePublisher, PublishResult
 from config import STORAGE_DIR
@@ -19,7 +21,7 @@ TOKEN_ENDPOINT = "https://open.tiktokapis.com/v2/oauth/token/"
 AUTHORIZE_ENDPOINT = "https://www.tiktok.com/v2/auth/authorize/"
 SCOPES = "user.info.basic,video.upload,video.publish"
 # Erros de init quando o app não é auditado ou a conta não aceita a privacidade pedida.
-_PRIVACY_FALLBACK_HINTS = ("unaudited", "privacy_level", "private_account")
+_PRIVACY_FALLBACK_HINTS = ("unaudited", "privacy_level", "private_account", "scope_not_authorized")
 _CHUNK_SIZE = 10 * 1024 * 1024
 _SINGLE_UPLOAD_LIMIT = 64 * 1024 * 1024
 
@@ -35,6 +37,7 @@ class TikTokPublisher(BasePublisher):
     api_base_url = "https://open.tiktokapis.com"
     upload_endpoint = "https://open.tiktokapis.com/v2/post/publish/video/init/"
     inbox_endpoint = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
+    status_endpoint = "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
     caption_limit = 100
     title_limit = 100
     hashtag_limit = 5
@@ -173,16 +176,47 @@ class TikTokPublisher(BasePublisher):
         return self.has_usable_token()
 
     def _init_upload(self, endpoint: str, body: dict, token: str) -> tuple[dict, dict | None]:
-        response = requests.post(
+        http_response = requests.post(
             endpoint,
             json=body,
             headers={"Authorization": f"Bearer {token}"},
             timeout=(15, 60),
-        ).json()
+        )
+        try:
+            response = http_response.json()
+        except ValueError:
+            http_response.raise_for_status()
+            raise
         error = response.get("error") or {}
         if error.get("code") not in (None, "ok"):
             return {}, error
+        http_response.raise_for_status()
         return response.get("data") or {}, None
+
+    def _wait_for_status(self, publish_id: str, token: str) -> tuple[str, str]:
+        for attempt in range(10):
+            response = requests.post(
+                self.status_endpoint,
+                json={"publish_id": publish_id},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=(15, 60),
+            )
+            response.raise_for_status()
+            payload = response.json()
+            error = payload.get("error") or {}
+            if error.get("code") not in (None, "ok"):
+                return "FAILED", json.dumps(error, ensure_ascii=False)
+            data = payload.get("data") or {}
+            status = data.get("status")
+            if status in ("PUBLISH_COMPLETE", "SEND_TO_USER_INBOX"):
+                return status, ""
+            if status == "FAILED":
+                return status, str(data.get("fail_reason") or "motivo não informado")
+            if status not in ("PROCESSING_UPLOAD", "PROCESSING_DOWNLOAD"):
+                return "UNKNOWN", f"status inesperado: {status!r}"
+            if attempt < 9:
+                time.sleep(2)
+        return "UNKNOWN", "processamento ainda não concluído"
 
     def publish_clip(
         self,
@@ -233,6 +267,8 @@ class TikTokPublisher(BasePublisher):
             self.inbox_endpoint, {"source_info": source},
             "Vídeo enviado para os Rascunhos (Inbox) do TikTok.",
         ))
+        publish_id = None
+        errors: list[str] = []
         try:
             for index, (endpoint, body, success) in enumerate(attempts):
                 data, error = self._init_upload(endpoint, body, token)
@@ -242,9 +278,22 @@ class TikTokPublisher(BasePublisher):
                         return PublishResult(
                             False, self.platform, None, None, "O TikTok não retornou a URL de upload."
                         )
+                    publish_id = str(publish_id)
                     self._upload(video_path, upload_url, size, chunk_size, total_chunks)
-                    return PublishResult(True, self.platform, str(publish_id), None, success)
+                    status, reason = self._wait_for_status(publish_id, token)
+                    if status == "PUBLISH_COMPLETE":
+                        return PublishResult(True, self.platform, publish_id, None, success)
+                    if status == "SEND_TO_USER_INBOX":
+                        return PublishResult(
+                            True, self.platform, publish_id, None,
+                            "Vídeo entregue à Inbox do TikTok; finalize a publicação no aplicativo.",
+                        )
+                    return PublishResult(
+                        False, self.platform, publish_id, None,
+                        f"TikTok: {reason}. ID: {publish_id}. Verifique o status antes de reenviar.",
+                    )
                 code = str(error.get("code") or "").lower()
+                errors.append(json.dumps(error, ensure_ascii=False))
                 is_last = index == len(attempts) - 1
                 if is_last or not any(hint in code for hint in _PRIVACY_FALLBACK_HINTS):
                     return PublishResult(
@@ -252,11 +301,22 @@ class TikTokPublisher(BasePublisher):
                         self.platform,
                         None,
                         None,
-                        f"TikTok recusou a solicitação: {error.get('message') or error.get('code')}",
+                        f"TikTok recusou a solicitação: {'; '.join(errors)}",
                     )
-        except (requests.RequestException, ValueError, OSError):
+        except requests.RequestException as exc:
+            response = exc.response
+            detail = response.text if response is not None else type(exc).__name__
+            if publish_id:
+                detail += f". ID: {publish_id}. Verifique o status antes de reenviar."
             return PublishResult(
-                False, self.platform, None, None, "Falha de comunicação com a API do TikTok."
+                False, self.platform, publish_id, None, f"Falha de comunicação com a API do TikTok: {detail}"
+            )
+        except (ValueError, OSError) as exc:
+            detail = str(exc)
+            if publish_id:
+                detail += f". ID: {publish_id}. Verifique o status antes de reenviar."
+            return PublishResult(
+                False, self.platform, publish_id, None, f"Falha no envio ao TikTok: {detail}"
             )
         return PublishResult(False, self.platform, None, None, "O TikTok recusou a publicação.")
 
@@ -264,21 +324,29 @@ class TikTokPublisher(BasePublisher):
     def _upload(
         video_path: Path, upload_url: str, size: int, chunk_size: int, total_chunks: int
     ) -> None:
-        with video_path.open("rb") as media:
+        retry = Retry(
+            total=3, backoff_factor=1, status_forcelist=(500, 502, 503, 504),
+            allowed_methods={"PUT"}, raise_on_status=False,
+        )
+        with requests.Session() as session, video_path.open("rb") as media:
+            session.mount("https://", HTTPAdapter(max_retries=retry))
             for index in range(total_chunks):
                 start = index * chunk_size
                 end = size - 1 if index == total_chunks - 1 else start + chunk_size - 1
-                response = requests.put(
+                length = end - start + 1
+                response = session.put(
                     upload_url,
-                    data=media.read(end - start + 1),
+                    data=media.read(length),
                     headers={
                         "Content-Type": "video/mp4",
+                        "Content-Length": str(length),
                         "Content-Range": f"bytes {start}-{end}/{size}",
                     },
-                    timeout=(15, 300),
+                    timeout=120,
                 )
-                if response.status_code not in (200, 201, 206):
-                    raise OSError(f"Upload recusado ({response.status_code}).")
+                response.raise_for_status()
+                if response.status_code not in (201, 206):
+                    raise OSError(f"Upload recusado ({response.status_code}): {response.text}")
 
     def publish(
         self,

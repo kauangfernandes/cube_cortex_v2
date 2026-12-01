@@ -10,7 +10,7 @@ from app import create_app
 
 class EditorHeaderTests(unittest.TestCase):
     def test_isolation_headers_are_limited_to_openreel(self):
-        with tempfile.TemporaryDirectory() as root, patch("app.init_db"):
+        with tempfile.TemporaryDirectory() as root, patch("app.init_db"), patch("app.start_scheduler"):
             app = create_app()
             app.static_folder = root
             directory = Path(root) / "vendor" / "openreel"

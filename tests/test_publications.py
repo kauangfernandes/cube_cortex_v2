@@ -7,7 +7,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+import requests
 
 from flask import Flask
 
@@ -76,10 +78,11 @@ class PublisherFormattingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             video = Path(directory) / "clip.mp4"
             video.write_bytes(b"video")
-            result = TikTokPublisher().publish_clip(video, {"title": "t"}, {}, "public")
+            with patch.object(TikTokPublisher, "token_path", Path(directory) / "tiktok_token.json"):
+                result = TikTokPublisher().publish_clip(video, {"title": "t"}, {}, "public")
+                self.assertEqual(TikTokPublisher().get_status({})["mode"], "assisted")
         self.assertFalse(result.success)
         self.assertIn("assistido", result.message.lower())
-        self.assertEqual(TikTokPublisher().get_status({})["mode"], "assisted")
 
     def test_validate_clip_rejects_missing_file(self) -> None:
         self.assertFalse(TikTokPublisher().validate_clip(Path("nao-existe.mp4"))[0])
@@ -94,6 +97,9 @@ class PublicationRoutesTests(unittest.TestCase):
         self.database_path = self.root / "test.db"
         self.video = self.root / "clip.mp4"
         self.video.write_bytes(b"video")
+        token_patcher = patch.object(TikTokPublisher, "token_path", self.root / "tiktok_token.json")
+        token_patcher.start()
+        self.addCleanup(token_patcher.stop)
 
         patcher = patch.object(
             publications_routes,
@@ -302,13 +308,14 @@ class PublicationRoutesTests(unittest.TestCase):
 
         def reply(code: str, data: dict | None = None):
             body = {"error": {"code": code, "message": code}, "data": data or {}}
-            return type("R", (), {"json": lambda s: body})()
+            return MagicMock(json=lambda: body)
 
         ok = {"upload_url": "https://upload", "publish_id": "p1"}
         calls = [
             reply("unaudited_client_can_only_post_to_private_accounts"),
             reply("privacy_level_option_mismatch"),
             reply("ok", ok),
+            reply("ok", {"status": "SEND_TO_USER_INBOX"}),
         ]
         publisher = TikTokPublisher()
         with patch.object(TikTokPublisher, "token_path", token_file), patch(
@@ -316,12 +323,93 @@ class PublicationRoutesTests(unittest.TestCase):
         ) as post, patch.object(TikTokPublisher, "_upload"):
             result = publisher.publish_clip(self.video, {"title": "t"}, {}, privacy="public")
         self.assertTrue(result.success)
-        self.assertIn("Rascunhos", result.message)
+        self.assertIn("Inbox", result.message)
         endpoints = [call.args[0] for call in post.call_args_list]
-        self.assertEqual(endpoints, [publisher.upload_endpoint, publisher.upload_endpoint, publisher.inbox_endpoint])
-        levels = [c.kwargs["json"].get("post_info", {}).get("privacy_level") for c in post.call_args_list]
+        self.assertEqual(endpoints, [
+            publisher.upload_endpoint, publisher.upload_endpoint, publisher.inbox_endpoint, publisher.status_endpoint
+        ])
+        levels = [c.kwargs["json"].get("post_info", {}).get("privacy_level") for c in post.call_args_list[:3]]
         self.assertEqual(levels, ["PUBLIC_TO_EVERYONE", "SELF_ONLY", None])
         self.assertTrue(all(c.kwargs["headers"]["Authorization"] == "Bearer tok" for c in post.call_args_list))
+
+    def test_tiktok_single_chunk_upload_and_confirmed_status(self) -> None:
+        init = MagicMock(json=lambda: {"error": {"code": "ok"}, "data": {
+            "publish_id": "p1", "upload_url": "https://upload.example/video",
+        }})
+        processing = MagicMock(json=lambda: {"data": {"status": "PROCESSING_UPLOAD"}})
+        complete = MagicMock(json=lambda: {"data": {"status": "PUBLISH_COMPLETE"}})
+        session = MagicMock()
+        session.put.return_value.status_code = 201
+        with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+             patch("app.publishers.tiktok_publisher.requests.post", side_effect=[init, processing, complete]) as post, \
+             patch("app.publishers.tiktok_publisher.requests.Session") as factory, \
+             patch("app.publishers.tiktok_publisher.time.sleep"):
+            factory.return_value.__enter__.return_value = session
+            result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
+        self.assertTrue(result.success)
+        self.assertEqual(post.call_args_list[0].kwargs["json"]["source_info"], {
+            "source": "FILE_UPLOAD", "video_size": 5, "chunk_size": 5, "total_chunk_count": 1,
+        })
+        self.assertEqual(session.put.call_args.kwargs["headers"], {
+            "Content-Type": "video/mp4", "Content-Length": "5", "Content-Range": "bytes 0-4/5",
+        })
+        self.assertEqual(session.put.call_args.kwargs["timeout"], 120)
+        adapter = session.mount.call_args.args[1]
+        self.assertEqual(adapter.max_retries.total, 3)
+        self.assertIn("PUT", adapter.max_retries.allowed_methods)
+
+    def test_tiktok_multiple_chunks_include_final_remainder(self) -> None:
+        self.video.write_bytes(b"0123456789abcdefg")
+        session = MagicMock()
+        session.put.return_value.status_code = 206
+        with patch("app.publishers.tiktok_publisher.requests.Session") as factory:
+            factory.return_value.__enter__.return_value = session
+            TikTokPublisher._upload(self.video, "https://upload", 17, 5, 3)
+        calls = session.put.call_args_list
+        self.assertEqual([call.kwargs["headers"]["Content-Range"] for call in calls], [
+            "bytes 0-4/17", "bytes 5-9/17", "bytes 10-16/17",
+        ])
+        self.assertEqual([call.kwargs["headers"]["Content-Length"] for call in calls], ["5", "5", "7"])
+        self.assertEqual(b"".join(call.kwargs["data"] for call in calls), b"0123456789abcdefg")
+
+    def test_tiktok_status_pending_or_failed_is_not_published(self) -> None:
+        init = MagicMock(json=lambda: {"data": {"publish_id": "p1", "upload_url": "https://upload"}})
+        for data, expected in (
+            ({"status": "FAILED", "fail_reason": "file_format_check_failed"}, "file_format_check_failed"),
+            ({"status": "PROCESSING_UPLOAD"}, "processamento ainda não concluído"),
+        ):
+            status = MagicMock(json=lambda: {"data": data})
+            with self.subTest(data=data), patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+                 patch.object(TikTokPublisher, "_upload"), patch("app.publishers.tiktok_publisher.time.sleep"), \
+                 patch("app.publishers.tiktok_publisher.requests.post", side_effect=[init] + [status] * 10):
+                result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
+            self.assertFalse(result.success)
+            self.assertIn(expected, result.message)
+            self.assertIn("p1", result.message)
+
+    def test_tiktok_http_error_is_persisted_in_queue(self) -> None:
+        publication_id = self._create(platforms=["tiktok"]).json["data"]["publications"][0]["id"]
+        response = requests.Response()
+        response.status_code = 403
+        response._content = b'{"error":{"code":"denied","message":"no permission","log_id":"log123"}}'
+        with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+             patch("app.publishers.tiktok_publisher.requests.post", side_effect=requests.HTTPError(response=response)):
+            result = self.client.post(f"/api/publications/{publication_id}/publish-now")
+        publication = result.json["data"]["publication"]
+        self.assertEqual(publication["status"], "failed")
+        self.assertIn("no permission", publication["error_message"])
+        self.assertIn("log123", publication["error_message"])
+
+    def test_tiktok_scope_error_falls_back_to_inbox(self) -> None:
+        denied = MagicMock(json=lambda: {"error": {"code": "scope_not_authorized"}})
+        init = MagicMock(json=lambda: {"data": {"publish_id": "p1", "upload_url": "https://upload"}})
+        status = MagicMock(json=lambda: {"data": {"status": "SEND_TO_USER_INBOX"}})
+        with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+             patch.object(TikTokPublisher, "_upload"), \
+             patch("app.publishers.tiktok_publisher.requests.post", side_effect=[denied, denied, init, status]) as post:
+            result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
+        self.assertTrue(result.success)
+        self.assertEqual(post.call_args_list[2].args[0], TikTokPublisher.inbox_endpoint)
 
     def test_instagram_account_accepts_pasted_user_id_and_token(self) -> None:
         with patch.dict("os.environ", {"IG_ACCESS_TOKEN": "", "IG_USER_ID": ""}):
