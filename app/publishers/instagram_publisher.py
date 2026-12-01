@@ -9,7 +9,12 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
-from app.publishers.base_publisher import BasePublisher, PublishResult
+from app.publishers.base_publisher import (
+    BasePublisher,
+    PublishResult,
+    normalize_hashtags,
+    truncate,
+)
 from config import BASE_DIR
 
 load_dotenv(BASE_DIR / ".env", override=False)
@@ -35,6 +40,52 @@ class InstagramPublisher(BasePublisher):
                 "Instagram ainda não configurado. Defina IG_ACCESS_TOKEN e IG_USER_ID no .env.",
             )
         return True, "Credenciais do Instagram configuradas no .env."
+
+    title_limit = caption_limit
+    description_limit = caption_limit
+
+    def is_authenticated(self, credentials: dict) -> bool:
+        return all(self._environment_credentials())
+
+    def format_metadata(
+        self,
+        title: str,
+        description: str = "",
+        hashtags: list[str] | None = None,
+        cover_image: str | None = None,
+    ) -> dict:
+        tags = normalize_hashtags(hashtags)
+        body = "\n\n".join(part.strip() for part in (title, description) if part.strip())
+        tags_text = " ".join(tags)
+        caption = truncate(body, self.caption_limit - len(tags_text) - 2) if tags_text else truncate(
+            body, self.caption_limit
+        )
+        caption = "\n\n".join(part for part in (caption, tags_text) if part)
+        return {
+            "title": truncate(title, self.caption_limit),
+            "description": caption,
+            "hashtags": tags,
+            "caption": caption,
+            "cover_image": cover_image,
+            "warnings": [],
+        }
+
+    def publish_clip(
+        self,
+        video_path: Path,
+        metadata: dict,
+        credentials: dict,
+        privacy: str = "public",
+        scheduled_at: str | None = None,
+    ) -> PublishResult:
+        valid, message = self.validate_clip(video_path)
+        if not valid:
+            return PublishResult(False, self.platform, None, None, message)
+        if not self.is_authenticated(credentials):
+            return PublishResult(
+                False, self.platform, None, None, f"Modo assistido: {message_missing_env()}"
+            )
+        return self.publish(video_path, metadata["caption"], "", [], credentials)
 
     def publish(
         self,
@@ -231,6 +282,10 @@ class InstagramPublisher(BasePublisher):
                 safe_message
             )
         return payload
+
+
+def message_missing_env() -> str:
+    return "Instagram sem IG_ACCESS_TOKEN e IG_USER_ID no .env. Publique manualmente."
 
 
 class _InstagramAPIError(Exception):

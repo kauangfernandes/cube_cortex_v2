@@ -1,0 +1,214 @@
+"""Testes do módulo de publicações multi-plataforma."""
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from flask import Flask
+
+from app.database import init_db
+from app.publishers import (
+    InstagramPublisher,
+    PublishResult,
+    TikTokPublisher,
+    YouTubePublisher,
+)
+from app.routes import publications as publications_routes
+
+
+class _TemporaryDatabaseManager:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.connection: sqlite3.Connection | None = None
+
+    def __enter__(self) -> sqlite3.Connection:
+        self.connection = sqlite3.connect(self.path)
+        self.connection.row_factory = sqlite3.Row
+        return self.connection
+
+    def __exit__(self, exc_type, _exc_value, _traceback) -> None:
+        if self.connection is None:
+            return
+        try:
+            if exc_type is None:
+                self.connection.commit()
+            else:
+                self.connection.rollback()
+        finally:
+            self.connection.close()
+
+
+class PublisherFormattingTests(unittest.TestCase):
+    def test_youtube_title_with_shorts_respects_100_characters(self) -> None:
+        tags = ["gameplay", "clutch", "fps", "viral", "gaming", "#shorts"]
+        metadata = YouTubePublisher().format_metadata("x" * 300, "descrição", tags)
+        self.assertLessEqual(len(metadata["title"]), 100)
+        self.assertTrue(metadata["title"].endswith("#Shorts"))
+        self.assertEqual(metadata["title"].lower().count("#shorts"), 1)
+        self.assertIn("#Shorts", metadata["description"])
+
+    def test_youtube_description_is_capped_at_5000(self) -> None:
+        metadata = YouTubePublisher().format_metadata("t", "d" * 9000, [])
+        self.assertLessEqual(len(metadata["description"]), 5000)
+
+    def test_tiktok_limits_caption_and_hashtags(self) -> None:
+        tags = [f"#tag{i}" for i in range(9)]
+        metadata = TikTokPublisher().format_metadata("y" * 300, "", tags)
+        self.assertLessEqual(len(metadata["caption"]), 100)
+        self.assertLessEqual(len(metadata["hashtags"]), 5)
+        self.assertEqual(metadata["hashtags"], tags[: len(metadata["hashtags"])])
+
+    def test_instagram_caption_up_to_2200_keeps_hashtags_and_cover(self) -> None:
+        metadata = InstagramPublisher().format_metadata(
+            "Título", "z" * 5000, ["gaming", "reels"], cover_image="/media/cover.jpg"
+        )
+        self.assertLessEqual(len(metadata["caption"]), 2200)
+        self.assertTrue(metadata["caption"].endswith("#gaming #reels"))
+        self.assertEqual(metadata["cover_image"], "/media/cover.jpg")
+
+    def test_unauthenticated_publishers_fall_back_to_assisted_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            video = Path(directory) / "clip.mp4"
+            video.write_bytes(b"video")
+            result = TikTokPublisher().publish_clip(video, {"title": "t"}, {}, "public")
+        self.assertFalse(result.success)
+        self.assertIn("assistido", result.message.lower())
+        self.assertEqual(TikTokPublisher().get_status({})["mode"], "assisted")
+
+    def test_validate_clip_rejects_missing_file(self) -> None:
+        self.assertFalse(TikTokPublisher().validate_clip(Path("nao-existe.mp4"))[0])
+        self.assertFalse(TikTokPublisher().validate_clip(None)[0])
+
+
+class PublicationRoutesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.database_path = self.root / "test.db"
+        self.video = self.root / "clip.mp4"
+        self.video.write_bytes(b"video")
+
+        patcher = patch.object(
+            publications_routes,
+            "DatabaseManager",
+            lambda: _TemporaryDatabaseManager(self.database_path),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with patch(
+            "app.database.DatabaseManager",
+            lambda: _TemporaryDatabaseManager(self.database_path),
+        ):
+            init_db()
+        connection = sqlite3.connect(self.database_path)
+        connection.execute(
+            """INSERT INTO clips (id, source_type, title, file_path, status, hashtags_json)
+               VALUES (1, 'live', 'Clipe', ?, 'edited', ?)""",
+            (str(self.video), json.dumps(["gaming", "fps"])),
+        )
+        connection.commit()
+        connection.close()
+
+        app = Flask(__name__)
+        app.register_blueprint(publications_routes.publications_bp)
+        self.client = app.test_client()
+
+    def _create(self, **overrides):
+        body = {"clip_id": 1, "platforms": ["youtube", "tiktok", "instagram"], **overrides}
+        return self.client.post("/api/publications", json=body)
+
+    def test_creates_one_publication_per_platform_with_platform_rules(self) -> None:
+        response = self._create(title="t" * 200, hashtags=[f"h{i}" for i in range(8)])
+        self.assertEqual(response.status_code, 201)
+        items = {p["platform"]: p for p in response.json["data"]["publications"]}
+        self.assertEqual(set(items), {"youtube", "tiktok", "instagram"})
+        self.assertLessEqual(len(items["youtube"]["title"]), 100)
+        self.assertLessEqual(len(items["tiktok"]["title"]), 100)
+        self.assertLessEqual(len(items["tiktok"]["hashtags"]), 5)
+        self.assertTrue(all(p["status"] == "draft" for p in items.values()))
+
+    def test_schedule_sets_scheduled_status_and_validates_input(self) -> None:
+        scheduled = self._create(platforms=["youtube"], scheduled_at="2030-01-01T10:00")
+        self.assertEqual(scheduled.json["data"]["publications"][0]["status"], "scheduled")
+        self.assertEqual(self._create(platforms=["twitter"]).status_code, 400)
+        self.assertEqual(self._create(privacy="secret").status_code, 400)
+        self.assertEqual(self._create(scheduled_at="amanhã").status_code, 400)
+        self.assertEqual(self._create(clip_id=99).status_code, 404)
+
+    def test_list_filters_by_platform_and_status(self) -> None:
+        self._create()
+        response = self.client.get("/api/publications?platform=tiktok&status=draft")
+        items = response.json["data"]["publications"]
+        self.assertEqual([item["platform"] for item in items], ["tiktok"])
+        self.assertEqual(
+            self.client.get("/api/publications?status=published").json["data"]["publications"],
+            [],
+        )
+
+    def test_publish_now_success_and_assisted_failure(self) -> None:
+        created = self._create(platforms=["youtube", "tiktok"]).json["data"]["publications"]
+        by_platform = {p["platform"]: p["id"] for p in created}
+
+        class FakePublisher(YouTubePublisher):
+            def publish_clip(self, *args, **kwargs):
+                return PublishResult(True, "youtube", "abc", "https://youtube.com/shorts/abc", "ok")
+
+        real_get = publications_routes.PublisherRegistry.get_publisher
+        with patch.object(
+            publications_routes.PublisherRegistry,
+            "get_publisher",
+            side_effect=lambda p: FakePublisher() if p == "youtube" else real_get(p),
+        ):
+            done = self.client.post(f"/api/publications/{by_platform['youtube']}/publish-now")
+            failed = self.client.post(f"/api/publications/{by_platform['tiktok']}/publish-now")
+        self.assertEqual(done.json["data"]["publication"]["status"], "published")
+        self.assertEqual(
+            done.json["data"]["publication"]["external_url"], "https://youtube.com/shorts/abc"
+        )
+        failure = failed.json["data"]["publication"]
+        self.assertEqual(failure["status"], "failed")
+        self.assertIn("assistido", failure["error_message"].lower())
+        self.assertEqual(self.client.post("/api/publications/999/publish-now").status_code, 404)
+
+    def test_open_folder_uses_startfile_on_video_directory(self) -> None:
+        publication_id = self._create(platforms=["tiktok"]).json["data"]["publications"][0]["id"]
+        with patch.object(publications_routes.os, "startfile", create=True) as startfile:
+            response = self.client.post(f"/api/publications/{publication_id}/open-folder")
+        self.assertEqual(response.status_code, 200)
+        startfile.assert_called_once_with(str(self.video.parent))
+
+    def test_accounts_hide_credentials_and_support_connect_and_disconnect(self) -> None:
+        with patch.object(YouTubePublisher, "token_path", self.root / "missing.json"):
+            saved = self.client.post(
+                "/api/publications/accounts/tiktok",
+                json={"account_name": "Conta", "credentials": {"access_token": "secret-token"}},
+            )
+            self.assertEqual(saved.json["data"]["status"], "connected")
+            accounts = self.client.get("/api/publications/accounts")
+        self.assertNotIn("secret-token", accounts.get_data(as_text=True))
+        by_platform = {a["platform"]: a for a in accounts.json["data"]["accounts"]}
+        self.assertEqual(by_platform["tiktok"]["mode"], "connected")
+        self.assertEqual(by_platform["youtube"]["mode"], "assisted")
+        self.assertEqual(
+            self.client.post("/api/publications/accounts/tiktok", json={"action": "disconnect"})
+            .json["data"]["status"],
+            "disconnected",
+        )
+        self.assertEqual(
+            self.client.post("/api/publications/accounts/twitch", json={}).status_code, 404
+        )
+
+    def test_adapt_copy_respects_platform_limits(self) -> None:
+        response = self.client.post(
+            "/api/publications/adapt", json={"clip_id": 1, "platform": "tiktok"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(response.json["data"]["caption"]), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

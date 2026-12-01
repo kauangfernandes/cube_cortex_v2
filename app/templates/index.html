@@ -462,6 +462,81 @@
                     </article>
                 </div>
                 <p class="connection-note">Credenciais do YouTube e TikTok ficam no banco local. Configure IG_ACCESS_TOKEN e IG_USER_ID no arquivo .env para publicar Reels.</p>
+
+                <section class="pub-section" id="pub-accounts" aria-labelledby="pub-accounts-title">
+                    <h2 id="pub-accounts-title">Contas para publicação</h2>
+                    <div class="pub-account-grid" id="pub-account-grid"></div>
+                </section>
+
+                <section class="pub-section surface-card" id="pub-composer" aria-labelledby="pub-composer-title">
+                    <h2 id="pub-composer-title">Compositor multi-plataforma</h2>
+                    <div class="pub-empty" id="pub-composer-empty">Selecione um clipe editado abaixo ou use <strong>Enviar para Publicações</strong> na aba Clipes.</div>
+                    <form id="pub-composer-form" class="pub-composer" hidden>
+                        <div class="pub-clip-bar">
+                            <label class="field-label">Clipe
+                                <select id="pub-clip-select"></select>
+                            </label>
+                            <video id="pub-clip-preview" class="pub-clip-preview" controls muted preload="metadata"></video>
+                        </div>
+                        <fieldset class="pub-platforms">
+                            <legend>Plataformas</legend>
+                            <label><input type="checkbox" name="pub-platform" value="youtube" checked> YouTube Shorts</label>
+                            <label><input type="checkbox" name="pub-platform" value="tiktok"> TikTok</label>
+                            <label><input type="checkbox" name="pub-platform" value="instagram"> Instagram Reels</label>
+                        </fieldset>
+                        <div class="pub-tabs" id="pub-tabs" role="tablist"></div>
+                        <div class="pub-editor">
+                            <label class="field-label">Título / legenda curta
+                                <input id="pub-title" type="text" autocomplete="off">
+                            </label>
+                            <label class="field-label" id="pub-caption-label">Descrição
+                                <textarea id="pub-caption" rows="4"></textarea>
+                            </label>
+                            <label class="field-label">Hashtags
+                                <input id="pub-hashtags" type="text" placeholder="#gaming #clutch" autocomplete="off">
+                            </label>
+                            <p class="pub-counter" id="pub-counter" aria-live="polite"></p>
+                            <button class="secondary-button" id="pub-adapt" type="button">Adaptar Copy com IA</button>
+                        </div>
+                        <div class="pub-options">
+                            <label class="field-label">Privacidade
+                                <select id="pub-privacy">
+                                    <option value="public">Público</option>
+                                    <option value="unlisted">Não listado</option>
+                                    <option value="private">Privado / Rascunho TikTok</option>
+                                </select>
+                            </label>
+                            <label class="field-label">Agendar para
+                                <input id="pub-schedule" type="datetime-local">
+                            </label>
+                        </div>
+                        <div class="pub-actions">
+                            <button class="primary-button" id="pub-publish-now" type="button">Publicar Agora</button>
+                            <button class="secondary-button" id="pub-schedule-btn" type="button">Agendar</button>
+                            <button class="secondary-button" id="pub-assisted" type="button">Copiar Texto + Abrir Pasta do Vídeo</button>
+                        </div>
+                    </form>
+                </section>
+
+                <section class="pub-section" id="pub-queue" aria-labelledby="pub-queue-title">
+                    <div class="pub-queue-header">
+                        <h2 id="pub-queue-title">Fila &amp; Histórico</h2>
+                        <select id="pub-filter-platform" aria-label="Filtrar por plataforma">
+                            <option value="">Todas as plataformas</option>
+                            <option value="youtube">YouTube</option>
+                            <option value="tiktok">TikTok</option>
+                            <option value="instagram">Instagram</option>
+                        </select>
+                        <select id="pub-filter-status" aria-label="Filtrar por status">
+                            <option value="">Todos os status</option>
+                            <option value="scheduled">Agendados</option>
+                            <option value="published">Publicados</option>
+                            <option value="draft">Rascunhos</option>
+                            <option value="failed">Falhas</option>
+                        </select>
+                    </div>
+                    <div class="pub-queue-list" id="pub-queue-list"></div>
+                </section>
             </section>
         </main>
     </div>

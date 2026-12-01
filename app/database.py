@@ -95,6 +95,36 @@ def init_db() -> None:
                 updated_at TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS social_accounts (
+                id INTEGER PRIMARY KEY,
+                platform TEXT NOT NULL UNIQUE
+                    CHECK (platform IN ('youtube', 'tiktok', 'instagram')),
+                account_name TEXT,
+                handle TEXT,
+                status TEXT NOT NULL DEFAULT 'disconnected'
+                    CHECK (status IN ('connected', 'disconnected', 'expired')),
+                credentials_json TEXT,
+                updated_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS publications (
+                id INTEGER PRIMARY KEY,
+                clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+                platform TEXT NOT NULL
+                    CHECK (platform IN ('youtube', 'tiktok', 'instagram')),
+                title TEXT,
+                caption TEXT,
+                hashtags TEXT,
+                privacy TEXT NOT NULL DEFAULT 'public',
+                scheduled_at TEXT,
+                status TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (status IN ('draft', 'scheduled', 'publishing', 'published', 'failed')),
+                external_url TEXT,
+                error_message TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                published_at TEXT
+            );
+
             INSERT OR IGNORE INTO app_settings (key, value) VALUES
                 ('ai_enabled', '0'),
                 ('chat_analysis_enabled', '0'),

@@ -6,6 +6,7 @@ from app.database import init_db
 from app.routes.clips_routes import clips_bp
 from app.routes import main_bp
 from app.routes.api_routes import api_bp
+from app.routes.publications import publications_bp, start_scheduler
 from app.routes.publish_routes import publish_bp
 from app.routes.services_routes import services_bp
 from app.routes.studio_routes import studio_bp
@@ -19,6 +20,7 @@ def create_app() -> Flask:
     app.register_blueprint(services_bp)
     app.register_blueprint(clips_bp)
     app.register_blueprint(publish_bp)
+    app.register_blueprint(publications_bp)
     app.register_blueprint(api_bp)
 
     @app.after_request
@@ -29,4 +31,5 @@ def create_app() -> Flask:
         return response
 
     init_db()
+    start_scheduler()
     return app

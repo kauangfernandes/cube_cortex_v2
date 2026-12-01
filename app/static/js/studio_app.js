@@ -6,6 +6,7 @@ import { konvaAdapter } from "./editors/konva_adapter.js";
 import { openReelAdapter } from "./editors/openreel_adapter.js";
 import { gameplayPreEditor } from "./editors/gameplay_preeditor.js";
 import { ToastNotifier } from "./toast_notifier.js";
+import { initializePublications, refreshPublications, sendClipToPublications } from "./publications_ui.js";
 
 const state = {
     activeContext: null,
@@ -272,7 +273,10 @@ function setView(viewName) {
     closeMobileMenu();
     if (viewName === "captured") void loadClipLibrary("captured");
     if (viewName === "edited") void loadClipLibrary("edited");
-    if (viewName === "connections") void loadConnections();
+    if (viewName === "connections") {
+        void loadConnections();
+        void refreshPublications();
+    }
 }
 
 function closeMobileMenu() {
@@ -1068,6 +1072,16 @@ function renderClipDetails(clip) {
             void openPublishModal(clip);
         });
         actions.append(publishButton);
+        const sendButton = document.createElement("button");
+        sendButton.type = "button";
+        sendButton.className = "publish-clip-button";
+        sendButton.textContent = "Enviar para Publicações";
+        sendButton.disabled = !clip.file_url;
+        sendButton.addEventListener("click", () => {
+            closeClipDetails();
+            void sendClipToPublications(clip);
+        });
+        actions.append(sendButton);
         details.append(actions);
     }
 }
@@ -2063,6 +2077,7 @@ document.querySelector("#stream-layout-toggle").addEventListener("click", () => 
     renderStreamChips();
 });
 initializeNavigation();
+initializePublications({ requestJson, showToast, setView });
 initializeStudioForms();
 initializePlayer();
 initializeServiceState();
