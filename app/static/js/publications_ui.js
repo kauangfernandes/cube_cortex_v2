@@ -34,7 +34,7 @@ function selectedPlatforms() {
     return [...document.querySelectorAll(".pub-pill.is-active")].map((pill) => pill.dataset.pillPlatform);
 }
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 25;
 const picker = { shown: PAGE_SIZE };
 
 function filteredClips() {
@@ -71,7 +71,9 @@ function clipItem(clip) {
     const title = document.createElement("strong");
     title.textContent = clip.title || "Sem título";
     const channel = document.createElement("small");
-    channel.textContent = clip.channel_name || "Canal";
+    const created = new Date(clip.created_at);
+    const date = Number.isNaN(created.getTime()) ? "" : ` · ${created.toLocaleDateString("pt-BR")}`;
+    channel.textContent = `${clip.channel_name || "Canal"}${date}`;
     text.append(title, channel);
     const score = document.createElement("span");
     score.className = "pub-score";
@@ -157,31 +159,62 @@ function saveActiveDraft() {
     };
 }
 
+function setFeedback(inputId, message, invalid) {
+    const input = $(`#${inputId}`);
+    const help = $(`#${inputId}-help`);
+    input.classList.toggle("is-invalid", invalid);
+    input.setAttribute("aria-invalid", String(invalid));
+    help.className = invalid ? "invalid-feedback d-block" : "form-text";
+    help.textContent = message;
+}
+
+const VALID_TAG = /^#[\p{L}\p{N}_]+$/u;
+
 function renderCounter() {
     const platform = ui.activeTab;
+    if (!platform) return;
     const title = $("#pub-title").value.trim();
     const tags = parseTags($("#pub-hashtags").value);
     const caption = $("#pub-caption").value;
-    const counter = $("#pub-counter");
-    const messages = [];
-    let used = 0;
-    let limit = 0;
-    if (platform === "youtube") {
-        const hasShorts = tags.some((tag) => tag.toLowerCase() === SHORTS_TAG.toLowerCase());
-        used = [title, ...tags, hasShorts ? "" : SHORTS_TAG].filter(Boolean).join(" ").length;
-        limit = 100;
-        if (caption.length > 5000) messages.push("Descrição acima de 5.000 caracteres.");
-    } else if (platform === "tiktok") {
-        used = [title, ...tags.slice(0, 5)].filter(Boolean).join(" ").length;
-        limit = 100;
-        if (tags.length > 5) messages.push(`TikTok aceita 5 hashtags (${tags.length} informadas; o excedente será removido).`);
+    const badTags = tags.filter((tag) => !VALID_TAG.test(tag));
+
+    let titleUsed;
+    let titleLimit;
+    let captionMessage;
+    let captionInvalid = false;
+    if (platform === "instagram") {
+        titleLimit = 2200;
+        titleUsed = [title, caption.trim(), tags.join(" ")].filter(Boolean).join("\n\n").length;
+        captionMessage = `${titleUsed}/${titleLimit} caracteres (legenda completa)`;
+        captionInvalid = titleUsed > titleLimit;
+        if (captionInvalid) captionMessage += " — acima do limite do Instagram; o texto será cortado ao publicar.";
     } else {
-        used = [title, caption, tags.join(" ")].filter(Boolean).join("\n\n").length;
-        limit = 2200;
+        titleLimit = 100;
+        const hasShorts = tags.some((tag) => tag.toLowerCase() === SHORTS_TAG.toLowerCase());
+        const published = platform === "tiktok" ? tags.slice(0, 5) : [...tags, ...(hasShorts ? [] : [SHORTS_TAG])];
+        titleUsed = [title, ...published].filter(Boolean).join(" ").length;
+        if (platform === "youtube") {
+            captionMessage = `${caption.length}/5000 caracteres`;
+            captionInvalid = caption.length > 5000;
+            if (captionInvalid) captionMessage += " — acima do limite da descrição do YouTube.";
+        } else {
+            captionMessage = "O TikTok usa apenas a legenda curta; este campo não é enviado.";
+        }
     }
-    if (used > limit) messages.push(`Texto acima de ${limit} caracteres; será cortado ao publicar.`);
-    counter.textContent = `${used}/${limit} caracteres${messages.length ? " — " + messages.join(" ") : ""}`;
-    counter.classList.toggle("is-warning", messages.length > 0);
+
+    const titleInvalid = platform !== "instagram" && titleUsed > titleLimit;
+    let titleMessage = platform === "instagram"
+        ? `${title.length} caracteres no título`
+        : `${titleUsed}/${titleLimit} caracteres (título + hashtags${platform === "youtube" ? " + #Shorts" : ""})`;
+    if (titleInvalid) titleMessage += " — acima de 100 caracteres; o texto será cortado ao publicar.";
+    setFeedback("pub-title", titleMessage, titleInvalid);
+    setFeedback("pub-caption", captionMessage, captionInvalid);
+
+    const overTikTok = platform === "tiktok" && tags.length > 5;
+    let tagsMessage = platform === "tiktok" ? `${tags.length}/5 hashtags` : `${tags.length} hashtag(s)`;
+    if (overTikTok) tagsMessage += " — o TikTok aceita no máximo 5; o excedente será removido.";
+    if (badTags.length) tagsMessage += ` — formato inválido: ${badTags.slice(0, 3).join(", ")}. Use apenas letras, números e _.`;
+    setFeedback("pub-hashtags", tagsMessage, overTikTok || badTags.length > 0);
 }
 
 function loadActiveDraft() {
@@ -512,16 +545,18 @@ async function publishNow() {
     }
 }
 
+function setScheduleFeedback(message) {
+    setFeedback("pub-schedule", message, Boolean(message));
+}
+
 async function schedule() {
     const value = $("#pub-schedule").value;
-    if (!value) {
-        api.showToast("Informe a data e hora do agendamento.", "error");
+    if (!value || new Date(value) <= new Date()) {
+        setScheduleFeedback(value ? "O agendamento deve estar no futuro." : "Informe a data e hora do agendamento.");
+        $("#pub-schedule").focus();
         return;
     }
-    if (new Date(value) <= new Date()) {
-        api.showToast("O agendamento deve estar no futuro.", "error");
-        return;
-    }
+    setScheduleFeedback("");
     const created = await createPublications(value);
     api.showToast(`${created.length} publicação(ões) agendada(s).`);
 }
@@ -665,6 +700,7 @@ export function initializePublications(helpers) {
         renderTabs();
         loadActiveDraft();
     }));
+    $("#pub-schedule").addEventListener("input", () => setScheduleFeedback(""));
     for (const id of ["#pub-title", "#pub-caption", "#pub-hashtags"]) $(id).addEventListener("input", renderCounter);
     $("#pub-adapt").addEventListener("click", (event) => void guarded(event.currentTarget, adaptCopy));
     $("#pub-publish-now").addEventListener("click", (event) => void guarded(event.currentTarget, publishNow));

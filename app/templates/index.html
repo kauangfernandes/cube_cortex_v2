@@ -460,11 +460,11 @@
                 </div>
                 <p class="connection-note">As credenciais ficam salvas apenas no banco local. Sem token, a conta opera em Modo Assistido (copiar texto e abrir a pasta do vídeo).</p>
 
-                <section class="pub-section surface-card" id="pub-composer" aria-labelledby="pub-composer-title">
+                <section class="pub-section surface-card p-4" id="pub-composer" aria-labelledby="pub-composer-title">
                     <h2 id="pub-composer-title">Compositor multi-plataforma</h2>
                     <div class="pub-empty" id="pub-composer-empty">Selecione um clipe editado abaixo ou use <strong>Enviar para Publicações</strong> na aba Clipes.</div>
-                    <form id="pub-composer-form" class="pub-composer" hidden>
-                        <div class="pub-topbar">
+                                    <form id="pub-composer-form" class="pub-composer d-grid gap-4" hidden>
+                                        <div class="pub-topbar gap-3">
                             <div class="pub-clip-picker" id="pub-clip-picker">
                                 <button type="button" class="pub-clip-trigger" id="pub-clip-trigger" aria-haspopup="listbox" aria-expanded="false">
                                     <img id="pub-clip-trigger-thumb" class="pub-clip-thumb" alt="" hidden>
@@ -507,21 +507,23 @@
                                 <button type="button" class="secondary-button" id="pub-preview-toggle"><i class="fa-regular fa-image" aria-hidden="true"></i> Ver capa</button>
                             </div>
                             <div class="pub-writing">
-                                <div class="pub-tabs" id="pub-tabs" role="tablist"></div>
+                                <div class="pub-tabs-row">
+                                    <div class="pub-tabs" id="pub-tabs" role="tablist"></div>
+                                    <button class="secondary-button" id="pub-adapt" type="button"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Adaptar Copy com IA</button>
+                                </div>
                                 <div class="pub-editor">
                                     <label class="field-label">Título / legenda curta
-                                        <input id="pub-title" type="text" autocomplete="off">
+                                        <input id="pub-title" type="text" autocomplete="off" aria-describedby="pub-title-help">
+                                        <div class="form-text" id="pub-title-help" aria-live="polite"></div>
                                     </label>
                                     <label class="field-label pub-caption-field" id="pub-caption-label">Descrição
-                                        <textarea id="pub-caption" rows="6"></textarea>
+                                        <textarea id="pub-caption" rows="6" aria-describedby="pub-caption-help"></textarea>
+                                        <div class="form-text" id="pub-caption-help" aria-live="polite"></div>
                                     </label>
                                     <label class="field-label">Hashtags
-                                        <input id="pub-hashtags" type="text" placeholder="#gaming #clutch" autocomplete="off">
+                                        <input id="pub-hashtags" type="text" placeholder="#gaming #clutch" autocomplete="off" aria-describedby="pub-hashtags-help">
+                                        <div class="form-text" id="pub-hashtags-help" aria-live="polite"></div>
                                     </label>
-                                    <div class="pub-editor-foot">
-                                        <p class="pub-counter" id="pub-counter" aria-live="polite"></p>
-                                        <button class="secondary-button" id="pub-adapt" type="button"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Adaptar Copy com IA</button>
-                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -534,7 +536,8 @@
                                 </select>
                             </label>
                             <label class="field-label">Agendar para
-                                <input id="pub-schedule" type="datetime-local">
+                                <input id="pub-schedule" type="datetime-local" aria-describedby="pub-schedule-help">
+                                <div class="form-text" id="pub-schedule-help" aria-live="polite"></div>
                             </label>
                             <div class="pub-actions">
                                 <button class="primary-button" id="pub-publish-now" type="button">Publicar Agora</button>
