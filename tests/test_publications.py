@@ -59,6 +59,33 @@ class PublisherFormattingTests(unittest.TestCase):
         metadata = YouTubePublisher().format_metadata("t", "d" * 9000, [])
         self.assertLessEqual(len(metadata["description"]), 5000)
 
+    def test_youtube_upload_hides_public_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / "clip.mp4"
+            video.write_bytes(b"video")
+            token = root / "youtube_token.json"
+            token.write_text("{}", encoding="utf-8")
+            service = MagicMock()
+            service.videos.return_value.insert.return_value.next_chunk.return_value = (None, {"id": "abc"})
+            creds = MagicMock(expired=False)
+            with patch.object(YouTubePublisher, "token_path", token), \
+                 patch("google.oauth2.credentials.Credentials.from_authorized_user_file", return_value=creds), \
+                 patch("googleapiclient.discovery.build", return_value=service), \
+                 patch("googleapiclient.http.MediaFileUpload"):
+                for scheduled_at in (None, "2030-01-01T10:00:00Z"):
+                    with self.subTest(scheduled_at=scheduled_at):
+                        result = YouTubePublisher().publish_clip(
+                            video, {"title": "Short"}, {}, privacy="public", scheduled_at=scheduled_at
+                        )
+                        self.assertTrue(result.success)
+                        args = service.videos.return_value.insert.call_args.kwargs
+                        self.assertEqual(args["part"], "snippet,status")
+                        self.assertIs(args["body"]["status"]["publicStatsViewable"], False)
+                        self.assertEqual(args["body"]["status"]["privacyStatus"], "private" if scheduled_at else "public")
+                        if scheduled_at:
+                            self.assertEqual(args["body"]["status"]["publishAt"], scheduled_at)
+
     def test_tiktok_limits_caption_and_hashtags(self) -> None:
         tags = [f"#tag{i}" for i in range(9)]
         metadata = TikTokPublisher().format_metadata("y" * 300, "", tags)

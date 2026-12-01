@@ -170,6 +170,7 @@ class YouTubePublisher(BasePublisher):
             status: dict = {
                 "privacyStatus": privacy if privacy in ("public", "unlisted", "private") else "private",
                 "selfDeclaredMadeForKids": False,
+                "publicStatsViewable": False,
             }
             if scheduled_at:
                 status["privacyStatus"] = "private"
