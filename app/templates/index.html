@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="pt-BR">
 <head>
     <meta charset="utf-8">
@@ -421,69 +421,63 @@
                         <h1>Conexões <span>&amp; Publicação</span></h1>
                         <p class="page-subtitle">Gerencie os destinos de publicação do seu estúdio.</p>
                     </div>
-                    <span class="local-badge">Contas locais e Instagram via .env</span>
+                    <span class="local-badge">Credenciais locais</span>
                 </div>
                 <div class="connection-grid">
                     <article class="surface-card connection-card" data-connection-platform="youtube">
                         <div class="platform-symbol youtube-symbol"><i class="fa-brands fa-youtube" aria-hidden="true"></i></div>
                         <div><h2>YouTube</h2><p class="muted-copy">Vídeos, Shorts e transmissões.</p></div>
-                        <span class="connection-state" data-connection-state>Não conectado</span>
+                        <span class="connection-state" data-connection-state>Modo Assistido</span>
                         <span class="connection-account" data-connection-account></span>
                         <div class="connection-actions">
-                            <button class="secondary-button" data-connect-platform="youtube" type="button">Conectar</button>
-                            <button class="secondary-button" data-disconnect-platform="youtube" type="button" hidden>Desconectar</button>
+                            <button class="secondary-button" data-manage-platform="youtube" type="button">Conectar</button>
                         </div>
                     </article>
                     <article class="surface-card connection-card" data-connection-platform="tiktok">
                         <div class="platform-symbol tiktok-symbol"><i class="fa-brands fa-tiktok" aria-hidden="true"></i></div>
                         <div><h2>TikTok</h2><p class="muted-copy">Clipes verticais e vídeos curtos.</p></div>
-                        <span class="connection-state" data-connection-state>Não conectado</span>
+                        <span class="connection-state" data-connection-state>Modo Assistido</span>
                         <span class="connection-account" data-connection-account></span>
                         <div class="connection-actions">
-                            <button class="secondary-button" data-connect-platform="tiktok" type="button">Conectar</button>
-                            <button class="secondary-button" data-disconnect-platform="tiktok" type="button" hidden>Desconectar</button>
+                            <button class="secondary-button" data-manage-platform="tiktok" type="button">Conectar</button>
                         </div>
                     </article>
                     <article class="surface-card connection-card" data-connection-platform="instagram">
                         <div class="platform-symbol instagram-symbol"><i class="fa-brands fa-instagram" aria-hidden="true"></i></div>
                         <div><h2>Instagram</h2><p class="muted-copy">Publicação de Reels.</p></div>
-                        <span class="connection-state" data-connection-state>Não configurado</span>
+                        <span class="connection-state" data-connection-state>Modo Assistido</span>
                         <span class="connection-account" data-connection-account></span>
                         <div class="connection-actions">
-                            <button class="secondary-button" data-connect-platform="instagram" type="button">Verificar .env</button>
-                            <button class="secondary-button" data-disconnect-platform="instagram" type="button" hidden>Desconectar</button>
+                            <button class="secondary-button" data-manage-platform="instagram" type="button">Conectar</button>
                         </div>
                     </article>
                     <article class="surface-card connection-card">
                         <div class="platform-symbol twitch-symbol"><i class="fa-brands fa-twitch" aria-hidden="true"></i></div>
                         <div><h2>Twitch</h2><p class="muted-copy">Destaques e conteúdo do canal.</p></div>
-                        <span class="connection-state">Não conectado</span>
-                        <button class="secondary-button" type="button" disabled>Não disponível</button>
+                        <span class="connection-state">Somente Captura</span>
+                        <button class="secondary-button is-quiet" type="button" disabled>Indisponível</button>
                     </article>
                 </div>
-                <p class="connection-note">Credenciais do YouTube e TikTok ficam no banco local. Configure IG_ACCESS_TOKEN e IG_USER_ID no arquivo .env para publicar Reels.</p>
-
-                <section class="pub-section" id="pub-accounts" aria-labelledby="pub-accounts-title">
-                    <h2 id="pub-accounts-title">Contas para publicação</h2>
-                    <div class="pub-account-grid" id="pub-account-grid"></div>
-                </section>
+                <p class="connection-note">As credenciais ficam salvas apenas no banco local. Sem token, a conta opera em Modo Assistido (copiar texto e abrir a pasta do vídeo).</p>
 
                 <section class="pub-section surface-card" id="pub-composer" aria-labelledby="pub-composer-title">
                     <h2 id="pub-composer-title">Compositor multi-plataforma</h2>
                     <div class="pub-empty" id="pub-composer-empty">Selecione um clipe editado abaixo ou use <strong>Enviar para Publicações</strong> na aba Clipes.</div>
                     <form id="pub-composer-form" class="pub-composer" hidden>
                         <div class="pub-clip-bar">
-                            <label class="field-label">Clipe
+                            <div class="pub-clip-fields">
+                                <label class="field-label">Clipe
                                 <select id="pub-clip-select"></select>
                             </label>
-                            <video id="pub-clip-preview" class="pub-clip-preview" controls muted preload="metadata"></video>
-                        </div>
-                        <fieldset class="pub-platforms">
+                                <fieldset class="pub-platforms">
                             <legend>Plataformas</legend>
                             <label><input type="checkbox" name="pub-platform" value="youtube" checked> <i class="fa-brands fa-youtube pf-youtube" aria-hidden="true"></i> YouTube Shorts</label>
                             <label><input type="checkbox" name="pub-platform" value="tiktok"> <i class="fa-brands fa-tiktok pf-tiktok" aria-hidden="true"></i> TikTok</label>
                             <label><input type="checkbox" name="pub-platform" value="instagram"> <i class="fa-brands fa-instagram pf-instagram" aria-hidden="true"></i> Instagram Reels</label>
                         </fieldset>
+                            </div>
+                            <video id="pub-clip-preview" class="pub-clip-preview" controls muted preload="metadata"></video>
+                        </div>
                         <div class="pub-tabs" id="pub-tabs" role="tablist"></div>
                         <div class="pub-editor">
                             <label class="field-label">Título / legenda curta
@@ -589,7 +583,6 @@
         </section>
     </div>
     <div id="editor-modal-root"></div>
-    <div id="publishing-modal-root"></div>
     <script src="{{ url_for('static', filename='vendor/konva/konva.min.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/studio_app.js') }}"></script>
 </body>

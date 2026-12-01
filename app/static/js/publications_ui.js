@@ -19,7 +19,7 @@ function brandIcon(platform) {
 
 const SHORTS_TAG = "#Shorts";
 
-const ui = { clips: [], drafts: {}, activeTab: "youtube", clipId: null };
+const ui = { accounts: {}, clips: [], drafts: {}, activeTab: "youtube", clipId: null };
 let api = { requestJson: null, showToast: null, setView: null };
 
 const $ = (selector) => document.querySelector(selector);
@@ -156,30 +156,17 @@ async function loadClips() {
 
 async function loadAccounts() {
     const data = await api.requestJson("/api/publications/accounts");
-    const grid = $("#pub-account-grid");
-    grid.replaceChildren();
+    ui.accounts = Object.fromEntries(data.accounts.map((account) => [account.platform, account]));
     for (const account of data.accounts) {
-        const meta = PLATFORMS[account.platform];
-        const card = document.createElement("article");
-        card.className = "surface-card pub-account-card";
-        const dot = document.createElement("span");
-        dot.className = `pub-dot${account.connected ? " is-on" : ""}`;
-        const name = document.createElement("h3");
-        name.append(brandIcon(account.platform), ` ${meta.label}`);
-        const state = document.createElement("span");
-        state.className = "connection-state";
-        state.classList.toggle("is-connected", account.connected);
+        const card = document.querySelector(`[data-connection-platform="${account.platform}"]`);
+        if (!card) continue;
+        const state = card.querySelector("[data-connection-state]");
         state.textContent = account.connected ? "Conectado" : "Modo Assistido";
-        const detail = document.createElement("p");
-        detail.className = "muted-copy";
-        detail.textContent = account.account_name || account.handle || account.message;
-        const configure = document.createElement("button");
-        configure.type = "button";
-        configure.className = "secondary-button";
-        configure.textContent = account.connected ? "Configurar Token" : "Conectar";
-        configure.addEventListener("click", () => openAuthModal(account));
-        card.append(dot, name, state, detail, configure);
-        grid.append(card);
+        state.classList.toggle("is-connected", account.connected);
+        const handle = account.handle || account.account_name || "";
+        card.querySelector("[data-connection-account]").textContent = handle;
+        card.querySelector("[data-manage-platform]").textContent =
+            account.connected || handle ? "Gerenciar" : "Conectar";
     }
 }
 
@@ -203,7 +190,7 @@ const AUTH_GUIDES = {
             "Cole o Client Key e o Access Token obtido após autorizar a conta.",
         ],
         links: [
-            ["TikTok for Developers", "https://developers.tiktok.com/apps/"],
+            ["Portal TikTok Developers", "https://developers.tiktok.com/"],
             ["Guia da API", "https://developers.tiktok.com/doc/content-posting-api-get-started"],
         ],
         fields: [
@@ -218,8 +205,8 @@ const AUTH_GUIDES = {
             "Gere um Access Token de longa duração com permissão de publicação e cole abaixo.",
         ],
         links: [
-            ["Meta for Developers", "https://developers.facebook.com/apps/"],
-            ["Documentação de Reels", "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/content-publishing"],
+            ["Portal Meta Developers", "https://developers.facebook.com/"],
+            ["Documentação de Reels", "https://developers.facebook.com/docs/instagram-platform/content-publishing"],
         ],
         fields: [
             { key: "ig_user_id", label: "IG User ID" },
@@ -584,6 +571,12 @@ export function initializePublications(helpers) {
         void loadQueue();
     });
     $("#pub-filter-status").addEventListener("change", () => void loadQueue());
+    document.querySelectorAll("[data-manage-platform]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const platform = button.dataset.managePlatform;
+            openAuthModal(ui.accounts[platform] || { platform, connected: false });
+        });
+    });
     $("#social-auth-close").addEventListener("click", closeAuthModal);
     $("#social-auth-form").addEventListener("submit", (event) => void submitAuthModal(event));
     $("#social-auth-disconnect").addEventListener("click", () => void disconnectAuthAccount());

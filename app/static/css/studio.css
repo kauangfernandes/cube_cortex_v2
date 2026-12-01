@@ -3507,6 +3507,8 @@ button.toast-main {
 .pub-dot.is-on { background: var(--green); box-shadow: 0 0 8px var(--green); }
 .pub-composer { display: grid; gap: 16px; }
 .pub-clip-bar { display: grid; grid-template-columns: 1fr 140px; gap: 16px; align-items: start; }
+.pub-clip-fields { display: grid; gap: 12px; align-content: start; }
+.secondary-button.is-quiet { opacity: 0.45; cursor: not-allowed; background: transparent; }
 .pub-clip-preview { width: 140px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px; background: #000; }
 .pub-platforms { display: flex; flex-wrap: wrap; gap: 18px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
 .pub-platforms label { display: flex; gap: 6px; align-items: center; }
