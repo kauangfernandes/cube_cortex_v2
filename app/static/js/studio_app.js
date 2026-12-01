@@ -402,7 +402,7 @@ function renderStreamPlayers() {
 function renderStreamChips() {
     const list = document.querySelector("#active-streams-list");
     const key = JSON.stringify([state.focusedKey, state.viewingExternal, state.activeStreams.map((stream) =>
-        [stream.channel_key, stream.context.channel_name, stream.queued])]);
+        [stream.channel_key, stream.context.channel_name, stream.context.channel_handle, stream.context.platform, stream.queued])]);
     if (list.dataset.renderKey === key) return;
     list.dataset.renderKey = key;
     list.replaceChildren();
@@ -421,7 +421,10 @@ function renderStreamChips() {
         const focus = document.createElement("button");
         focus.type = "button";
         focus.className = "multi-stream-focus";
-        focus.textContent = `${name}${stream.queued ? " · IA em fila" : ""}`;
+        if (stream.context.platform === "kick") {
+            focus.append(createKickIcon(), document.createTextNode(" "));
+        }
+        focus.append(document.createTextNode(`${name}${stream.queued ? " · IA em fila" : ""}`));
         focus.setAttribute("aria-pressed", String(!state.viewingExternal && stream.channel_key === state.focusedKey));
         focus.addEventListener("click", () => void changeStream(stream.channel_key, "focus"));
         const remove = document.createElement("button");
@@ -512,6 +515,13 @@ async function changeStream(channelKey, action) {
     }
 }
 
+function createKickIcon() {
+    const icon = document.createElement("i");
+    icon.className = "fa-brands fa-kickstarter pf-kick";
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+}
+
 function createChannelAvatar(name, platform, avatarUrl) {
     const avatar = document.createElement("span");
     avatar.className = "channel-avatar";
@@ -528,15 +538,16 @@ function createChannelAvatar(name, platform, avatarUrl) {
         const badge = document.createElement("span");
         badge.className = `channel-platform-badge platform-badge-${platform}`;
         badge.setAttribute("aria-hidden", "true");
-        const icon = document.createElement("i");
-        icon.className = {
-            youtube: "fa-brands fa-youtube",
-            tiktok: "fa-brands fa-tiktok",
-            twitch: "fa-brands fa-twitch",
-            instagram: "fa-brands fa-instagram",
-            ig: "fa-brands fa-instagram",
-            kick: "fa-solid fa-k",
-        }[platform] || "fa-solid fa-globe";
+        const icon = platform === "kick" ? createKickIcon() : document.createElement("i");
+        if (platform !== "kick") {
+            icon.className = {
+                youtube: "fa-brands fa-youtube",
+                tiktok: "fa-brands fa-tiktok",
+                twitch: "fa-brands fa-twitch",
+                instagram: "fa-brands fa-instagram",
+                ig: "fa-brands fa-instagram",
+            }[platform] || "fa-solid fa-globe";
+        }
         badge.append(icon);
         avatar.append(badge);
     }
@@ -656,12 +667,18 @@ async function searchContent(query) {
             twitch: ["TW", "is-twitch"],
             instagram: ["IG", "is-instagram"],
             ig: ["IG", "is-instagram"],
-            kick: ["KK", "is-kick"],
+            kick: ["", "is-kick"],
         };
         const [badgeText, badgeClass] = platformBadges[data.context.platform] || ["", ""];
         platformBadge.textContent = badgeText;
         platformBadge.classList.add(badgeClass);
-        platformBadge.hidden = !badgeText;
+        if (data.context.platform === "kick") {
+            platformBadge.append(createKickIcon());
+            platformBadge.setAttribute("aria-label", "Kick");
+        } else {
+            platformBadge.removeAttribute("aria-label");
+        }
+        platformBadge.hidden = !badgeText && data.context.platform !== "kick";
         feedback.textContent = data.context.is_live
             ? "Transmissão ativa carregada."
             : data.context.content_type === "vod"

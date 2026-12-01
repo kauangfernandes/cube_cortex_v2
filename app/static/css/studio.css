@@ -581,7 +581,7 @@ h2 {
 .search-platform-badge.is-kick {
     border-color: rgba(83, 252, 24, 0.45);
     background: rgba(83, 252, 24, 0.1);
-    color: #8dff69;
+    color: #53fc18;
 }
 
 .search-label,
@@ -877,7 +877,7 @@ h2 {
 .channel-platform-badge.platform-badge-kick {
     border-color: rgba(83, 252, 24, 0.45);
     background: rgba(83, 252, 24, 0.1);
-    color: #8dff69;
+    color: #53fc18;
 }
 
 .studio-layout {
@@ -3700,6 +3700,7 @@ button.toast-main {
     -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .pf-twitch { color: #9146ff; }
+.pf-kick { color: #53fc18; }
 .pf-bg-youtube { background: rgba(255, 0, 51, 0.14); }
 .pf-bg-tiktok { background: linear-gradient(135deg, rgba(0, 242, 234, 0.16), rgba(255, 0, 80, 0.16)); }
 .pf-bg-instagram { background: linear-gradient(135deg, rgba(245, 133, 41, 0.2), rgba(225, 48, 108, 0.25)); }
