@@ -221,14 +221,21 @@ class PublicationRoutesTests(unittest.TestCase):
         self.assertEqual((youtube["status"], youtube["handle"]), ("connected", "@krausverse"))
 
     def test_accounts_hide_credentials_and_support_connect_and_disconnect(self) -> None:
-        with patch.object(YouTubePublisher, "token_path", self.root / "missing.json"):
+        token_file = self.root / "tiktok_token.json"
+        token_file.write_text(
+            json.dumps({"access_token": "secret-token", "expires_at": 9999999999}), encoding="utf-8"
+        )
+        with patch.object(YouTubePublisher, "token_path", self.root / "missing.json"), patch.object(
+            TikTokPublisher, "token_path", token_file
+        ):
             saved = self.client.post(
                 "/api/publications/accounts/tiktok",
-                json={"account_name": "Conta", "credentials": {"access_token": "secret-token"}},
+                json={"account_name": "Conta", "credentials": {"client_key": "k", "client_secret": "s3cret"}},
             )
             self.assertEqual(saved.json["data"]["status"], "connected")
             accounts = self.client.get("/api/publications/accounts")
         self.assertNotIn("secret-token", accounts.get_data(as_text=True))
+        self.assertNotIn("s3cret", accounts.get_data(as_text=True))
         by_platform = {a["platform"]: a for a in accounts.json["data"]["accounts"]}
         self.assertEqual(by_platform["tiktok"]["mode"], "connected")
         self.assertEqual(by_platform["youtube"]["mode"], "assisted")
@@ -240,6 +247,67 @@ class PublicationRoutesTests(unittest.TestCase):
         self.assertEqual(
             self.client.post("/api/publications/accounts/twitch", json={}).status_code, 404
         )
+
+    def test_tiktok_oauth_url_callback_and_token_exchange(self) -> None:
+        token_file = self.root / "tiktok_token.json"
+        with patch.object(TikTokPublisher, "token_path", token_file):
+            saved = self.client.post(
+                "/api/publications/accounts/tiktok",
+                json={"credentials": {"client_key": "ck", "client_secret": "cs"}},
+            )
+            data = saved.json["data"]
+            self.assertTrue(data["authorization_required"])
+            url = data["authorization_url"]
+            self.assertTrue(url.startswith("https://www.tiktok.com/v2/auth/authorize/?client_key=ck"))
+            self.assertIn("scope=user.info.basic,video.upload,video.publish", url)
+            self.assertIn("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fapi%2Fpublications", url)
+            state = url.split("state=")[1]
+            self.assertTrue((self.root / "tiktok_credentials.json").is_file())
+
+            self.assertEqual(
+                self.client.get("/api/publications/accounts/tiktok/callback?code=x&state=bad").status_code, 400
+            )
+            reply = type("R", (), {"json": lambda s: {
+                "access_token": "real-token", "refresh_token": "rt", "expires_in": 86400, "open_id": "o",
+            }})()
+            with patch("app.publishers.tiktok_publisher.requests.post", return_value=reply) as post:
+                done = self.client.get(f"/api/publications/accounts/tiktok/callback?code=abc&state={state}")
+            self.assertEqual(done.status_code, 200)
+            form = post.call_args.kwargs["data"]
+            self.assertEqual(
+                (form["grant_type"], form["code"], form["client_secret"]), ("authorization_code", "abc", "cs")
+            )
+            self.assertEqual(json.loads(token_file.read_text())["access_token"], "real-token")
+            accounts = self.client.get("/api/publications/accounts").json["data"]["accounts"]
+        tiktok = next(a for a in accounts if a["platform"] == "tiktok")
+        self.assertEqual((tiktok["status"], tiktok["connected"]), ("connected", True))
+
+    def test_tiktok_falls_back_to_private_then_inbox_when_unaudited(self) -> None:
+        token_file = self.root / "tiktok_token.json"
+        token_file.write_text(json.dumps({"access_token": "tok", "expires_at": 9999999999}), encoding="utf-8")
+
+        def reply(code: str, data: dict | None = None):
+            body = {"error": {"code": code, "message": code}, "data": data or {}}
+            return type("R", (), {"json": lambda s: body})()
+
+        ok = {"upload_url": "https://upload", "publish_id": "p1"}
+        calls = [
+            reply("unaudited_client_can_only_post_to_private_accounts"),
+            reply("privacy_level_option_mismatch"),
+            reply("ok", ok),
+        ]
+        publisher = TikTokPublisher()
+        with patch.object(TikTokPublisher, "token_path", token_file), patch(
+            "app.publishers.tiktok_publisher.requests.post", side_effect=calls
+        ) as post, patch.object(TikTokPublisher, "_upload"):
+            result = publisher.publish_clip(self.video, {"title": "t"}, {}, privacy="public")
+        self.assertTrue(result.success)
+        self.assertIn("Rascunhos", result.message)
+        endpoints = [call.args[0] for call in post.call_args_list]
+        self.assertEqual(endpoints, [publisher.upload_endpoint, publisher.upload_endpoint, publisher.inbox_endpoint])
+        levels = [c.kwargs["json"].get("post_info", {}).get("privacy_level") for c in post.call_args_list]
+        self.assertEqual(levels, ["PUBLIC_TO_EVERYONE", "SELF_ONLY", None])
+        self.assertTrue(all(c.kwargs["headers"]["Authorization"] == "Bearer tok" for c in post.call_args_list))
 
     def test_instagram_account_accepts_pasted_user_id_and_token(self) -> None:
         with patch.dict("os.environ", {"IG_ACCESS_TOKEN": "", "IG_USER_ID": ""}):

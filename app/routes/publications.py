@@ -1,7 +1,9 @@
 """Rotas de publicação multi-plataforma (YouTube Shorts, TikTok e Instagram Reels)."""
 
+import html
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -12,6 +14,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from app.database import DatabaseManager
 from app.publishers import PublisherRegistry
+from app.publishers.tiktok_publisher import TikTokAuthError
 from app.publishers.youtube_publisher import YouTubeAuthError, validate_client_secret
 
 publications_bp = Blueprint("publications", __name__)
@@ -132,6 +135,9 @@ def save_account(platform: str) -> tuple[Response, int]:
     if action == "disconnect":
         if platform == "youtube":
             publisher.token_path.unlink(missing_ok=True)
+        elif platform == "tiktok":
+            publisher.token_path.unlink(missing_ok=True)
+            publisher.app_credentials_file().unlink(missing_ok=True)
         with DatabaseManager() as connection:
             connection.execute(
                 """INSERT INTO social_accounts (platform, status, updated_at)
@@ -162,6 +168,14 @@ def save_account(platform: str) -> tuple[Response, int]:
                     )
         except OSError:
             return _error("Não foi possível salvar as credenciais.", 500, "storage_error")
+    if platform == "tiktok" and action == "connect":
+        key, secret = publisher.app_credentials(stored)
+        if key and secret:
+            try:
+                publisher.save_app_credentials(key, secret)
+            except OSError:
+                return _error("Não foi possível salvar as credenciais.", 500, "storage_error")
+            stored = {"client_key": key}
     valid, message = publisher.validate_credentials(stored)
     if action == "test":
         return _ok(
@@ -192,11 +206,23 @@ def save_account(platform: str) -> tuple[Response, int]:
 
 
 _auth_lock = threading.Lock()
+_tiktok_states: dict[str, float] = {}
 _auth_state: dict = {"status": "idle", "message": "", "account_name": None, "handle": None}
 
 
 def _authorization_hint(platform: str, publisher: object) -> dict:
-    """Indica ao front se o YouTube precisa abrir a autorização OAuth2 do Google."""
+    """Indica ao front se a conta precisa de autorização OAuth2 (e a URL, no TikTok)."""
+    if platform == "tiktok":
+        key, secret = publisher.app_credentials()
+        if not (key and secret) or publisher.has_usable_token():
+            return {"authorization_required": False}
+        state = secrets.token_urlsafe(16)
+        with _auth_lock:
+            now = time.time()
+            for old in [s for s, created in _tiktok_states.items() if now - created > 600]:
+                del _tiktok_states[old]
+            _tiktok_states[state] = now
+        return {"authorization_required": True, "authorization_url": publisher.build_authorize_url(key, state)}
     if platform != "youtube":
         return {}
     pending = publisher.client_secret_file().is_file() and publisher.needs_authorization()
@@ -227,6 +253,48 @@ def _run_youtube_authorization(publisher: object) -> None:
         _set_auth_state(status="error", message=str(exc))
     except Exception as exc:  # noqa: BLE001 - a thread nunca deve falhar silenciosamente
         _set_auth_state(status="error", message=f"Falha inesperada na autorização: {exc}")
+
+
+def _callback_page(message: str, status_code: int) -> Response:
+    body = (
+        "<!doctype html><meta charset='utf-8'><title>TikTok</title>"
+        "<body style='font-family:sans-serif;background:#0d1119;color:#e6eaf2;padding:40px'>"
+        f"<h2>{html.escape(message)}</h2><p>Você já pode fechar esta janela.</p></body>"
+    )
+    return Response(body, status=status_code, mimetype="text/html")
+
+
+@publications_bp.get("/api/publications/accounts/tiktok/callback")
+def tiktok_callback() -> Response:
+    """Recebe o `code` do OAuth2 do TikTok, troca por tokens e conecta a conta."""
+    state = request.args.get("state", "")
+    with _auth_lock:
+        created = _tiktok_states.pop(state, None)
+    if created is None or time.time() - created > 600:
+        return _callback_page("Estado OAuth inválido ou expirado. Inicie a conexão novamente.", 400)
+    if request.args.get("error"):
+        return _callback_page(
+            f"Autorização recusada no TikTok: {request.args.get('error_description') or request.args['error']}", 400
+        )
+    code = request.args.get("code", "")
+    if not code:
+        return _callback_page("O TikTok não retornou o código de autorização.", 400)
+    publisher = PublisherRegistry.get_publisher("tiktok")
+    try:
+        publisher.exchange_code(code)
+        key, _ = publisher.app_credentials()
+        with DatabaseManager() as connection:
+            connection.execute(
+                """INSERT INTO social_accounts
+                       (platform, account_name, handle, status, credentials_json, updated_at)
+                   VALUES ('tiktok', NULL, NULL, 'connected', ?, ?)
+                   ON CONFLICT(platform) DO UPDATE SET status = 'connected',
+                       credentials_json = excluded.credentials_json, updated_at = excluded.updated_at""",
+                (json.dumps({"client_key": key}), _now()),
+            )
+    except TikTokAuthError as exc:
+        return _callback_page(str(exc), 502)
+    return _callback_page("Conta do TikTok conectada com sucesso.", 200)
 
 
 @publications_bp.post("/api/publications/accounts/youtube/authorize")

@@ -167,7 +167,10 @@ class PublisherTests(unittest.TestCase):
         publisher = YouTubePublisher()
         credentials = {"client_id": "id", "client_secret": "secret"}
         self.assertTrue(publisher.validate_credentials(credentials)[0])
-        self.assertFalse(publisher.validate_credentials({})[0])
+        with tempfile.TemporaryDirectory() as empty_dir, patch.object(
+            YouTubePublisher, "token_path", Path(empty_dir) / "none.json"
+        ):
+            self.assertFalse(publisher.validate_credentials({})[0])
 
         with tempfile.TemporaryDirectory() as directory:
             video_path = Path(directory) / "clip.mp4"

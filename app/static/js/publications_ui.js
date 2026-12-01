@@ -315,8 +315,8 @@ const AUTH_GUIDES = {
     tiktok: {
         title: "TikTok Content Posting API",
         steps: [
-            "No TikTok for Developers, crie o app e habilite o produto Content Posting API com os escopos video.upload e video.publish.",
-            "Cole o Client Key e o Access Token obtido após autorizar a conta.",
+            "No TikTok for Developers, crie o app, habilite o produto Content Posting API (escopos video.upload e video.publish) e cadastre como Redirect URI: http://127.0.0.1:5000/api/publications/accounts/tiktok/callback",
+            "Cole o Client Key e o Client Secret. Ao salvar, abriremos a janela de autorização do TikTok para gerar o access_token automaticamente.",
         ],
         links: [
             ["Portal TikTok Developers", "https://developers.tiktok.com/"],
@@ -324,7 +324,7 @@ const AUTH_GUIDES = {
         ],
         fields: [
             { key: "client_key", label: "Client Key" },
-            { key: "access_token", label: "Access Token", secret: true },
+            { key: "client_secret", label: "Client Secret", secret: true },
         ],
     },
     instagram: {
@@ -459,6 +459,21 @@ async function startYouTubeAuthorization() {
     api.showToast("Tempo esgotado aguardando a autorização do Google.", "error");
 }
 
+async function waitForTikTokAuthorization(url) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    api.showToast("Autorize o Cube Cortex na janela do TikTok que foi aberta.", "info");
+    const deadline = Date.now() + 3 * 60 * 1000;
+    while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await loadAccounts();
+        if (ui.accounts.tiktok?.connected) {
+            api.showToast("TikTok conectado com sucesso.");
+            return;
+        }
+    }
+    api.showToast("Tempo esgotado aguardando a autorização do TikTok.", "error");
+}
+
 async function submitAuthModal(event) {
     event.preventDefault();
     const platform = authState.platform;
@@ -481,6 +496,12 @@ async function submitAuthModal(event) {
             return;
         }
         const saved = await api.requestJson(url, { method: "POST", body: JSON.stringify({ ...body, action: "connect" }) });
+        if (platform === "tiktok" && saved.authorization_url) {
+            closeAuthModal();
+            await loadAccounts();
+            await waitForTikTokAuthorization(saved.authorization_url);
+            return;
+        }
         if (platform === "youtube" && saved.authorization_required) {
             closeAuthModal();
             await loadAccounts();

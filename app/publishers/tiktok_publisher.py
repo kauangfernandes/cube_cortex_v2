@@ -1,13 +1,28 @@
-"""Publicador do TikTok (Content Posting API v2) com fallback assistido."""
+"""Publicador do TikTok (Content Posting API v2) com OAuth2 local e fallback assistido."""
 
+import json
+import time
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 
 from app.publishers.base_publisher import BasePublisher, PublishResult
+from config import STORAGE_DIR
 
+CREDENTIALS_DIR = STORAGE_DIR / "credentials"
+REDIRECT_URI = "http://127.0.0.1:5000/api/publications/accounts/tiktok/callback"
+TOKEN_ENDPOINT = "https://open.tiktokapis.com/v2/oauth/token/"
+AUTHORIZE_ENDPOINT = "https://www.tiktok.com/v2/auth/authorize/"
+SCOPES = "user.info.basic,video.upload,video.publish"
+# Erros de init quando o app não é auditado ou a conta não aceita a privacidade pedida.
+_PRIVACY_FALLBACK_HINTS = ("unaudited", "privacy_level", "private_account")
 _CHUNK_SIZE = 10 * 1024 * 1024
 _SINGLE_UPLOAD_LIMIT = 64 * 1024 * 1024
+
+
+class TikTokAuthError(Exception):
+    """Falha controlada no fluxo OAuth2 do TikTok."""
 
 
 class TikTokPublisher(BasePublisher):
@@ -20,20 +35,142 @@ class TikTokPublisher(BasePublisher):
     caption_limit = 100
     title_limit = 100
     hashtag_limit = 5
+    token_path = CREDENTIALS_DIR / "tiktok_token.json"
+
+    def app_credentials_file(self) -> Path:
+        return self.token_path.parent / "tiktok_credentials.json"
+
+    @staticmethod
+    def _read_json(path: Path) -> dict:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def app_credentials(self, credentials: dict | None = None) -> tuple[str, str]:
+        """Client Key/Secret: valores recebidos têm prioridade sobre o arquivo local."""
+        stored = self._read_json(self.app_credentials_file())
+        given = credentials if isinstance(credentials, dict) else {}
+        key = given.get("client_key") if _has_text(given.get("client_key")) else stored.get("client_key")
+        secret = (
+            given.get("client_secret") if _has_text(given.get("client_secret")) else stored.get("client_secret")
+        )
+        return str(key or "").strip(), str(secret or "").strip()
+
+    def save_app_credentials(self, client_key: str, client_secret: str) -> None:
+        self.token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.app_credentials_file().write_text(
+            json.dumps({"client_key": client_key, "client_secret": client_secret}), encoding="utf-8"
+        )
+
+    def build_authorize_url(self, client_key: str, state: str) -> str:
+        return (
+            f"{AUTHORIZE_ENDPOINT}?client_key={quote(client_key, safe='')}&scope={SCOPES}"
+            f"&response_type=code&redirect_uri={quote(REDIRECT_URI, safe='')}&state={quote(state, safe='')}"
+        )
+
+    def _token_request(self, form: dict) -> dict:
+        try:
+            response = requests.post(
+                TOKEN_ENDPOINT,
+                data=form,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=(15, 30),
+            )
+            data = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise TikTokAuthError("Falha de comunicação com o TikTok ao trocar o token.") from exc
+        if not isinstance(data, dict) or not _has_text(data.get("access_token")):
+            reason = data.get("error_description") or data.get("error") if isinstance(data, dict) else None
+            raise TikTokAuthError(f"O TikTok recusou a troca do token: {reason or 'resposta inválida'}.")
+        return data
+
+    def _save_token(self, data: dict) -> dict:
+        token = {
+            "access_token": data["access_token"],
+            "refresh_token": data.get("refresh_token"),
+            "open_id": data.get("open_id"),
+            "scope": data.get("scope"),
+            "expires_at": time.time() + int(data.get("expires_in") or 0),
+        }
+        self.token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.token_path.write_text(json.dumps(token), encoding="utf-8")
+        return token
+
+    def exchange_code(self, code: str) -> dict:
+        """Troca o `code` do callback por access_token/refresh_token e grava o token local."""
+        key, secret = self.app_credentials()
+        if not key or not secret:
+            raise TikTokAuthError("Salve o Client Key e o Client Secret do TikTok antes de autorizar.")
+        data = self._token_request(
+            {
+                "client_key": key,
+                "client_secret": secret,
+                "code": code,
+                "grant_type": "authorization_code",
+                "redirect_uri": REDIRECT_URI,
+            }
+        )
+        return self._save_token(data)
+
+    def _refresh(self, token: dict) -> dict | None:
+        key, secret = self.app_credentials()
+        if not (key and secret and _has_text(token.get("refresh_token"))):
+            return None
+        try:
+            data = self._token_request(
+                {
+                    "client_key": key,
+                    "client_secret": secret,
+                    "grant_type": "refresh_token",
+                    "refresh_token": token["refresh_token"],
+                }
+            )
+        except TikTokAuthError:
+            return None
+        return self._save_token(data)
+
+    def access_token(self) -> str | None:
+        """Lê exclusivamente o token OAuth2 salvo, renovando-o via refresh_token se expirado."""
+        token = self._read_json(self.token_path)
+        if not _has_text(token.get("access_token")):
+            return None
+        if float(token.get("expires_at") or 0) > time.time() + 60:
+            return token["access_token"].strip()
+        renewed = self._refresh(token)
+        return renewed["access_token"] if renewed else None
+
+    def has_usable_token(self) -> bool:
+        token = self._read_json(self.token_path)
+        if not _has_text(token.get("access_token")):
+            return False
+        return float(token.get("expires_at") or 0) > time.time() or _has_text(token.get("refresh_token"))
 
     def validate_credentials(self, credentials: dict) -> tuple[bool, str]:
         if not isinstance(credentials, dict):
             return False, "As credenciais do TikTok devem ser um objeto."
-        if _has_text(credentials.get("access_token")):
-            return True, "Credenciais do TikTok válidas localmente."
-        if not _has_text(credentials.get("client_key")) or not _has_text(
-            credentials.get("client_secret")
-        ):
+        if self.has_usable_token():
+            return True, "Token OAuth2 do TikTok encontrado em storage/credentials."
+        key, secret = self.app_credentials(credentials)
+        if not key or not secret:
             return False, "Informe client_key e client_secret do TikTok."
-        return True, "Credenciais do aplicativo válidas; publicação em modo sandbox."
+        return True, "Credenciais do aplicativo válidas; autorize a conta no TikTok para publicar."
 
     def is_authenticated(self, credentials: dict) -> bool:
-        return isinstance(credentials, dict) and _has_text(credentials.get("access_token"))
+        return self.has_usable_token()
+
+    def _init_upload(self, endpoint: str, body: dict, token: str) -> tuple[dict, dict | None]:
+        response = requests.post(
+            endpoint,
+            json=body,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=(15, 60),
+        ).json()
+        error = response.get("error") or {}
+        if error.get("code") not in (None, "ok"):
+            return {}, error
+        return response.get("data") or {}, None
 
     def publish_clip(
         self,
@@ -46,68 +183,70 @@ class TikTokPublisher(BasePublisher):
         valid, message = self.validate_clip(video_path)
         if not valid:
             return PublishResult(False, self.platform, None, None, message)
-        if not self.is_authenticated(credentials):
+        token = self.access_token()
+        if not token:
             return PublishResult(
                 False,
                 self.platform,
                 None,
                 None,
-                "Modo assistido: TikTok sem access_token OAuth2. Copie a legenda e "
-                "envie o vídeo manualmente.",
+                "Modo assistido: TikTok sem access_token OAuth2. Autorize a conta no modal "
+                "do TikTok ou copie a legenda e envie o vídeo manualmente.",
             )
-        token = credentials["access_token"].strip()
-        direct = privacy in ("public", "unlisted")
         size = video_path.stat().st_size
         chunk_size = size if size <= _SINGLE_UPLOAD_LIMIT else _CHUNK_SIZE
         total_chunks = max(1, size // chunk_size)
-        body: dict = {
-            "source_info": {
-                "source": "FILE_UPLOAD",
-                "video_size": size,
-                "chunk_size": chunk_size,
-                "total_chunk_count": total_chunks,
-            }
+        source = {
+            "source": "FILE_UPLOAD",
+            "video_size": size,
+            "chunk_size": chunk_size,
+            "total_chunk_count": total_chunks,
         }
-        if direct:
-            body["post_info"] = {
-                "title": metadata["title"],
-                "privacy_level": "PUBLIC_TO_EVERYONE" if privacy == "public" else "MUTUAL_FOLLOW_FRIENDS",
+
+        def direct_body(level: str) -> dict:
+            return {
+                "post_info": {"title": metadata["title"], "privacy_level": level},
+                "source_info": source,
             }
-        headers = {"Authorization": f"Bearer {token}"}
+
+        attempts: list[tuple[str, dict, str]] = []
+        if privacy in ("public", "unlisted"):
+            level = "PUBLIC_TO_EVERYONE" if privacy == "public" else "MUTUAL_FOLLOW_FRIENDS"
+            attempts.append((self.upload_endpoint, direct_body(level), "Vídeo publicado no TikTok."))
+            attempts.append((
+                self.upload_endpoint, direct_body("SELF_ONLY"),
+                "TikTok não auditado: vídeo publicado como privado (apenas você).",
+            ))
+        attempts.append((
+            self.inbox_endpoint, {"source_info": source},
+            "Vídeo enviado para os Rascunhos (Inbox) do TikTok.",
+        ))
         try:
-            init = requests.post(
-                self.upload_endpoint if direct else self.inbox_endpoint,
-                json=body,
-                headers=headers,
-                timeout=(15, 60),
-            ).json()
-            error = init.get("error") or {}
-            if error.get("code") not in (None, "ok"):
-                return PublishResult(
-                    False,
-                    self.platform,
-                    None,
-                    None,
-                    f"TikTok recusou a solicitação: {error.get('message') or error.get('code')}",
-                )
-            data = init.get("data") or {}
-            upload_url, publish_id = data.get("upload_url"), data.get("publish_id")
-            if not upload_url or not publish_id:
-                return PublishResult(
-                    False, self.platform, None, None, "O TikTok não retornou a URL de upload."
-                )
-            self._upload(video_path, upload_url, size, chunk_size, total_chunks)
+            for index, (endpoint, body, success) in enumerate(attempts):
+                data, error = self._init_upload(endpoint, body, token)
+                if error is None:
+                    upload_url, publish_id = data.get("upload_url"), data.get("publish_id")
+                    if not upload_url or not publish_id:
+                        return PublishResult(
+                            False, self.platform, None, None, "O TikTok não retornou a URL de upload."
+                        )
+                    self._upload(video_path, upload_url, size, chunk_size, total_chunks)
+                    return PublishResult(True, self.platform, str(publish_id), None, success)
+                code = str(error.get("code") or "").lower()
+                is_last = index == len(attempts) - 1
+                if is_last or not any(hint in code for hint in _PRIVACY_FALLBACK_HINTS):
+                    return PublishResult(
+                        False,
+                        self.platform,
+                        None,
+                        None,
+                        f"TikTok recusou a solicitação: {error.get('message') or error.get('code')}",
+                    )
         except (requests.RequestException, ValueError, OSError):
             return PublishResult(
                 False, self.platform, None, None, "Falha de comunicação com a API do TikTok."
             )
-        return PublishResult(
-            True,
-            self.platform,
-            str(publish_id),
-            None,
-            "Vídeo publicado no TikTok." if direct else "Vídeo enviado para os Rascunhos (Inbox) do TikTok.",
-        )
+        return PublishResult(False, self.platform, None, None, "O TikTok recusou a publicação.")
 
     @staticmethod
     def _upload(
