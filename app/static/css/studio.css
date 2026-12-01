@@ -3572,10 +3572,17 @@ button.toast-main {
 .pub-caption-field textarea { flex: 1; min-height: 120px; resize: vertical; }
 .pub-editor-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .pub-footer {
-    display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; padding-top: 14px; border-top: 1px solid var(--line);
+    display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin: 0; padding: 20px 0 0;
+    border-top: 1px solid var(--line); overflow: visible;
 }
-.pub-footer .field-label { min-width: 190px; }
-.pub-footer .pub-actions { margin-left: auto; }
+.pub-footer .field-label { position: relative; min-width: 190px; margin: 0; align-content: end; }
+.pub-footer .field-label select, .pub-footer .field-label input { height: 44px; min-height: 44px; box-sizing: border-box; }
+.pub-footer .field-label .form-text, .pub-footer .field-label .invalid-feedback {
+    position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; white-space: nowrap;
+}
+.pub-footer .pub-actions { margin-left: auto; align-self: flex-end; align-items: flex-end; flex-wrap: nowrap; }
+.pub-footer .pub-actions button { height: 44px; min-height: 44px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; white-space: nowrap; }
+.pub-footer { padding-bottom: 22px; }
 .secondary-button.is-quiet { opacity: 0.45; cursor: not-allowed; background: transparent; }
 .pub-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .pub-tab { border: 1px solid var(--line); background: var(--panel-soft); color: var(--muted); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
@@ -3606,7 +3613,7 @@ button.toast-main {
     .pub-topbar, .pub-body { grid-template-columns: 1fr; }
     .pub-preview { max-width: 240px; }
     .pub-clip-filters { grid-template-columns: 1fr; }
-    .pub-footer .pub-actions { margin-left: 0; }
+    .pub-footer .pub-actions { margin-left: 0; flex-wrap: wrap; }
 }
 
 /* Botão fechar padrão */
