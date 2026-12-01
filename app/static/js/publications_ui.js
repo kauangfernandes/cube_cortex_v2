@@ -315,7 +315,7 @@ const AUTH_GUIDES = {
     tiktok: {
         title: "TikTok Content Posting API",
         steps: [
-            "No TikTok for Developers, crie o app, habilite o produto Content Posting API (escopos video.upload e video.publish) e cadastre como Redirect URI: http://cubecortex.local:5000/api/publications/accounts/tiktok/callback (adicione 127.0.0.1 cubecortex.local ao arquivo hosts do Windows)",
+            "No TikTok for Developers, crie o app, habilite o produto Content Posting API (escopos video.upload e video.publish) e cadastre como Redirect URI: https://cubecortex.local:5000/api/publications/accounts/tiktok/callback (adicione 127.0.0.1 cubecortex.local ao arquivo hosts do Windows e abra o estúdio em https://cubecortex.local:5000, aceitando o certificado local)",
             "Cole o Client Key e o Client Secret. Ao salvar, abriremos a janela de autorização do TikTok para gerar o access_token automaticamente.",
         ],
         links: [

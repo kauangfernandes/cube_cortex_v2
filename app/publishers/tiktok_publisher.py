@@ -14,7 +14,7 @@ from app.publishers.base_publisher import BasePublisher, PublishResult
 from config import STORAGE_DIR
 
 CREDENTIALS_DIR = STORAGE_DIR / "credentials"
-REDIRECT_URI = "http://cubecortex.local:5000/api/publications/accounts/tiktok/callback"
+REDIRECT_URI = "https://cubecortex.local:5000/api/publications/accounts/tiktok/callback"
 TOKEN_ENDPOINT = "https://open.tiktokapis.com/v2/oauth/token/"
 AUTHORIZE_ENDPOINT = "https://www.tiktok.com/v2/auth/authorize/"
 SCOPES = "user.info.basic,video.upload,video.publish"

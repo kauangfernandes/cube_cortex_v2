@@ -267,7 +267,7 @@ class PublicationRoutesTests(unittest.TestCase):
             challenge = url.split("code_challenge=")[1].split("&")[0]
             self.assertRegex(challenge, r"^[A-Za-z0-9_-]{43}$")
             state = url.split("state=")[1].split("&")[0]
-            self.assertIn("redirect_uri=http%3A%2F%2Fcubecortex.local%3A5000%2Fapi%2Fpublications", url)
+            self.assertIn("redirect_uri=https%3A%2F%2Fcubecortex.local%3A5000%2Fapi%2Fpublications", url)
             self.assertTrue((self.root / "tiktok_credentials.json").is_file())
 
             self.assertEqual(
@@ -284,7 +284,7 @@ class PublicationRoutesTests(unittest.TestCase):
             self.assertEqual(done.status_code, 200)
             form = post.call_args.kwargs["data"]
             self.assertEqual(
-                form["redirect_uri"], "http://cubecortex.local:5000/api/publications/accounts/tiktok/callback"
+                form["redirect_uri"], "https://cubecortex.local:5000/api/publications/accounts/tiktok/callback"
             )
             self.assertEqual(
                 (form["grant_type"], form["code"], form["client_secret"]), ("authorization_code", "abc", "cs")
