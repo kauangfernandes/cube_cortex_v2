@@ -4,6 +4,8 @@ import base64
 import hashlib
 import json
 import secrets
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -13,7 +15,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from app.publishers.base_publisher import BasePublisher, PublishResult
-from config import STORAGE_DIR
+from config import CHUNKS_DIR, STORAGE_DIR
 
 CREDENTIALS_DIR = STORAGE_DIR / "credentials"
 REDIRECT_URI = "https://cubecortex.local:5000/api/publications/accounts/tiktok/callback"
@@ -24,6 +26,36 @@ SCOPES = "user.info.basic,video.upload,video.publish"
 _PRIVACY_FALLBACK_HINTS = ("unaudited", "privacy_level", "private_account", "scope_not_authorized")
 _CHUNK_SIZE = 10 * 1024 * 1024
 _SINGLE_UPLOAD_LIMIT = 64 * 1024 * 1024
+_MIN_VIDEO_SIZE = 10 * 1024
+
+
+def _prepare_tiktok_mp4(video_path: str) -> str:
+    """Transcodifica para MP4 compatível e devolve o caminho temporário."""
+    CHUNKS_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(prefix="tiktok_", suffix=".mp4", dir=CHUNKS_DIR, delete=False) as temp:
+        output = Path(temp.name)
+    prepared = False
+    try:
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-y", "-v", "error", "-xerror", "-i", video_path,
+                    "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+                    "-profile:v", "high", "-level", "4.1", "-c:a", "aac",
+                    "-b:a", "128k", "-ar", "44100", "-movflags", "+faststart", str(output),
+                ],
+                check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+        except subprocess.CalledProcessError as exc:
+            raise OSError(f"FFmpeg não conseguiu preparar o vídeo: {exc.stderr or exc}") from exc
+        if output.stat().st_size == 0:
+            raise OSError("FFmpeg gerou um vídeo vazio.")
+        prepared = True
+        return str(output)
+    finally:
+        if not prepared:
+            output.unlink(missing_ok=True)
 
 
 class TikTokAuthError(Exception):
@@ -229,6 +261,11 @@ class TikTokPublisher(BasePublisher):
         valid, message = self.validate_clip(video_path)
         if not valid:
             return PublishResult(False, self.platform, None, None, message)
+        try:
+            if video_path.stat().st_size < _MIN_VIDEO_SIZE:
+                return PublishResult(False, self.platform, None, None, "O vídeo deve ter pelo menos 10 KB.")
+        except OSError as exc:
+            return PublishResult(False, self.platform, None, None, f"Falha ao ler o vídeo: {exc}")
         token = self.access_token()
         if not token:
             return PublishResult(
@@ -239,7 +276,22 @@ class TikTokPublisher(BasePublisher):
                 "Modo assistido: TikTok sem access_token OAuth2. Autorize a conta no modal "
                 "do TikTok ou copie a legenda e envie o vídeo manualmente.",
             )
-        size = video_path.stat().st_size
+        try:
+            prepared_path = Path(_prepare_tiktok_mp4(str(video_path)))
+        except OSError as exc:
+            return PublishResult(False, self.platform, None, None, f"Falha ao preparar vídeo para o TikTok: {exc}")
+        try:
+            return self._publish_prepared_clip(prepared_path, metadata, token, privacy)
+        finally:
+            prepared_path.unlink(missing_ok=True)
+
+    def _publish_prepared_clip(
+        self, video_path: Path, metadata: dict, token: str, privacy: str
+    ) -> PublishResult:
+        try:
+            size = video_path.stat().st_size
+        except OSError as exc:
+            return PublishResult(False, self.platform, None, None, f"Falha ao ler o vídeo preparado: {exc}")
         chunk_size = size if size <= _SINGLE_UPLOAD_LIMIT else _CHUNK_SIZE
         total_chunks = max(1, size // chunk_size)
         source = {

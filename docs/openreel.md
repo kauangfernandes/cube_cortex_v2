@@ -12,6 +12,11 @@ como URLs `blob:`. No diálogo de exportação, escolha a opção de download.
 Mudanças nos controles ou no mecanismo de exportação do OpenReel podem exigir
 adaptação; teste o build concreto antes de usá-lo em produção.
 
+Ao publicar no TikTok, o vídeo é transcodificado com FFmpeg para MP4 H.264
+`yuv420p` com `faststart` e áudio AAC quando há áudio. O FFmpeg precisa estar no
+PATH; arquivos menores que 10 KiB ou que não possam ser transcodificados são
+rejeitados antes de iniciar o upload. O MP4 temporário é removido após o envio.
+
 O modo Gameplay renderiza uma composição temporária 9:16 antes da importação,
 sem substituir o vídeo salvo. O resultado final só é salvo após a exportação.
 Os cabeçalhos COOP/COEP são aplicados às rotas do build, mas isso, isoladamente,

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -104,7 +105,7 @@ class PublisherFormattingTests(unittest.TestCase):
     def test_unauthenticated_publishers_fall_back_to_assisted_mode(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             video = Path(directory) / "clip.mp4"
-            video.write_bytes(b"video")
+            video.write_bytes(b"v" * (10 * 1024))
             with patch.object(TikTokPublisher, "token_path", Path(directory) / "tiktok_token.json"):
                 result = TikTokPublisher().publish_clip(video, {"title": "t"}, {}, "public")
                 self.assertEqual(TikTokPublisher().get_status({})["mode"], "assisted")
@@ -123,7 +124,18 @@ class PublicationRoutesTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.database_path = self.root / "test.db"
         self.video = self.root / "clip.mp4"
-        self.video.write_bytes(b"video")
+        self.video.write_bytes(b"v" * (10 * 1024))
+        chunks_patcher = patch("app.publishers.tiktok_publisher.CHUNKS_DIR", self.root / "temp_chunks")
+        chunks_patcher.start()
+        self.addCleanup(chunks_patcher.stop)
+
+        def fake_ffmpeg(command, **_kwargs):
+            Path(command[-1]).write_bytes(b"normalized" * 1500)
+            return subprocess.CompletedProcess(command, 0)
+
+        ffmpeg_patcher = patch("app.publishers.tiktok_publisher.subprocess.run", side_effect=fake_ffmpeg)
+        self.ffmpeg = ffmpeg_patcher.start()
+        self.addCleanup(ffmpeg_patcher.stop)
         token_patcher = patch.object(TikTokPublisher, "token_path", self.root / "tiktok_token.json")
         token_patcher.start()
         self.addCleanup(token_patcher.stop)
@@ -375,15 +387,72 @@ class PublicationRoutesTests(unittest.TestCase):
             result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
         self.assertTrue(result.success)
         self.assertEqual(post.call_args_list[0].kwargs["json"]["source_info"], {
-            "source": "FILE_UPLOAD", "video_size": 5, "chunk_size": 5, "total_chunk_count": 1,
+            "source": "FILE_UPLOAD", "video_size": 15000, "chunk_size": 15000, "total_chunk_count": 1,
         })
         self.assertEqual(session.put.call_args.kwargs["headers"], {
-            "Content-Type": "video/mp4", "Content-Length": "5", "Content-Range": "bytes 0-4/5",
+            "Content-Type": "video/mp4", "Content-Length": "15000", "Content-Range": "bytes 0-14999/15000",
         })
+        self.assertEqual(session.put.call_args.kwargs["data"], b"normalized" * 1500)
+        command = self.ffmpeg.call_args.args[0]
+        self.assertEqual(command[command.index("-i") + 1], str(self.video))
+        for option, value in (
+            ("-c:v", "libx264"), ("-preset", "veryfast"), ("-crf", "21"),
+            ("-pix_fmt", "yuv420p"), ("-profile:v", "high"), ("-level", "4.1"),
+            ("-c:a", "aac"), ("-b:a", "128k"), ("-ar", "44100"), ("-movflags", "+faststart"),
+        ):
+            self.assertEqual(command[command.index(option) + 1], value)
+        self.assertEqual(Path(command[-1]).parent, self.root / "temp_chunks")
+        self.assertFalse(Path(command[-1]).exists())
+        self.assertTrue(self.video.exists())
         self.assertEqual(session.put.call_args.kwargs["timeout"], 120)
         adapter = session.mount.call_args.args[1]
         self.assertEqual(adapter.max_retries.total, 3)
         self.assertIn("PUT", adapter.max_retries.allowed_methods)
+
+    def test_tiktok_rejects_small_file_before_api(self) -> None:
+        self.video.write_bytes(b"x" * (10 * 1024 - 1))
+        with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+             patch("app.publishers.tiktok_publisher.requests.post") as post:
+            result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
+        self.assertFalse(result.success)
+        self.assertIn("10 KB", result.message)
+        post.assert_not_called()
+        self.ffmpeg.assert_not_called()
+
+    def test_tiktok_ffmpeg_failure_stops_upload_and_cleans_temp(self) -> None:
+        def fail_ffmpeg(command, **_kwargs):
+            Path(command[-1]).write_bytes(b"partial")
+            raise subprocess.CalledProcessError(1, command, stderr="arquivo corrompido")
+
+        self.ffmpeg.side_effect = fail_ffmpeg
+        with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+             patch("app.publishers.tiktok_publisher.requests.post") as post:
+            result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
+        self.assertFalse(result.success)
+        self.assertIn("arquivo corrompido", result.message)
+        post.assert_not_called()
+        self.assertEqual(list((self.root / "temp_chunks").iterdir()), [])
+        self.assertTrue(self.video.exists())
+
+    def test_tiktok_missing_ffmpeg_or_empty_output_stops_upload(self) -> None:
+        for failure in (FileNotFoundError("ffmpeg não encontrado"), None):
+            with self.subTest(failure=failure):
+                self.ffmpeg.side_effect = failure
+                with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+                     patch("app.publishers.tiktok_publisher.requests.post") as post:
+                    result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
+                self.assertFalse(result.success)
+                self.assertIn("ffmpeg", result.message.lower())
+                post.assert_not_called()
+                self.assertEqual(list((self.root / "temp_chunks").iterdir()), [])
+
+    def test_tiktok_temp_file_removed_when_api_fails(self) -> None:
+        with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
+             patch("app.publishers.tiktok_publisher.requests.post", side_effect=requests.ConnectionError):
+            result = TikTokPublisher().publish_clip(self.video, {"title": "t"}, {})
+        self.assertFalse(result.success)
+        self.assertEqual(list((self.root / "temp_chunks").iterdir()), [])
+        self.assertTrue(self.video.exists())
 
     def test_tiktok_multiple_chunks_include_final_remainder(self) -> None:
         self.video.write_bytes(b"0123456789abcdefg")
