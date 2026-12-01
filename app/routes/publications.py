@@ -206,7 +206,7 @@ def save_account(platform: str) -> tuple[Response, int]:
 
 
 _auth_lock = threading.Lock()
-_tiktok_states: dict[str, float] = {}
+_tiktok_states: dict[str, tuple[float, str]] = {}
 _auth_state: dict = {"status": "idle", "message": "", "account_name": None, "handle": None}
 
 
@@ -217,12 +217,16 @@ def _authorization_hint(platform: str, publisher: object) -> dict:
         if not (key and secret) or publisher.has_usable_token():
             return {"authorization_required": False}
         state = secrets.token_urlsafe(16)
+        verifier, challenge = publisher.generate_pkce()
         with _auth_lock:
             now = time.time()
-            for old in [s for s, created in _tiktok_states.items() if now - created > 600]:
+            for old in [s for s, (created, _) in _tiktok_states.items() if now - created > 600]:
                 del _tiktok_states[old]
-            _tiktok_states[state] = now
-        return {"authorization_required": True, "authorization_url": publisher.build_authorize_url(key, state)}
+            _tiktok_states[state] = (now, verifier)
+        return {
+            "authorization_required": True,
+            "authorization_url": publisher.build_authorize_url(key, state, challenge),
+        }
     if platform != "youtube":
         return {}
     pending = publisher.client_secret_file().is_file() and publisher.needs_authorization()
@@ -269,8 +273,8 @@ def tiktok_callback() -> Response:
     """Recebe o `code` do OAuth2 do TikTok, troca por tokens e conecta a conta."""
     state = request.args.get("state", "")
     with _auth_lock:
-        created = _tiktok_states.pop(state, None)
-    if created is None or time.time() - created > 600:
+        entry = _tiktok_states.pop(state, None)
+    if entry is None or time.time() - entry[0] > 600:
         return _callback_page("Estado OAuth inválido ou expirado. Inicie a conexão novamente.", 400)
     if request.args.get("error"):
         return _callback_page(
@@ -281,7 +285,7 @@ def tiktok_callback() -> Response:
         return _callback_page("O TikTok não retornou o código de autorização.", 400)
     publisher = PublisherRegistry.get_publisher("tiktok")
     try:
-        publisher.exchange_code(code)
+        publisher.exchange_code(code, entry[1])
         key, _ = publisher.app_credentials()
         with DatabaseManager() as connection:
             connection.execute(

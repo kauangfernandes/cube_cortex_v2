@@ -1,6 +1,9 @@
 """Publicador do TikTok (Content Posting API v2) com OAuth2 local e fallback assistido."""
 
+import base64
+import hashlib
 import json
+import secrets
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -64,10 +67,11 @@ class TikTokPublisher(BasePublisher):
             json.dumps({"client_key": client_key, "client_secret": client_secret}), encoding="utf-8"
         )
 
-    def build_authorize_url(self, client_key: str, state: str) -> str:
+    def build_authorize_url(self, client_key: str, state: str, code_challenge: str) -> str:
         return (
             f"{AUTHORIZE_ENDPOINT}?client_key={quote(client_key, safe='')}&scope={SCOPES}"
             f"&response_type=code&redirect_uri={quote(REDIRECT_URI, safe='')}&state={quote(state, safe='')}"
+            f"&code_challenge={code_challenge}&code_challenge_method=S256"
         )
 
     def _token_request(self, form: dict) -> dict:
@@ -98,7 +102,14 @@ class TikTokPublisher(BasePublisher):
         self.token_path.write_text(json.dumps(token), encoding="utf-8")
         return token
 
-    def exchange_code(self, code: str) -> dict:
+    @staticmethod
+    def generate_pkce() -> tuple[str, str]:
+        """Gera (code_verifier, code_challenge S256 em Base64 URL-safe sem padding)."""
+        verifier = secrets.token_urlsafe(64)
+        digest = hashlib.sha256(verifier.encode("ascii")).digest()
+        return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+    def exchange_code(self, code: str, code_verifier: str) -> dict:
         """Troca o `code` do callback por access_token/refresh_token e grava o token local."""
         key, secret = self.app_credentials()
         if not key or not secret:
@@ -110,6 +121,7 @@ class TikTokPublisher(BasePublisher):
                 "code": code,
                 "grant_type": "authorization_code",
                 "redirect_uri": REDIRECT_URI,
+                "code_verifier": code_verifier,
             }
         )
         return self._save_token(data)

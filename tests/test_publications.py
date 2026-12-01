@@ -1,5 +1,7 @@
 """Testes do módulo de publicações multi-plataforma."""
 
+import base64
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -260,8 +262,11 @@ class PublicationRoutesTests(unittest.TestCase):
             url = data["authorization_url"]
             self.assertTrue(url.startswith("https://www.tiktok.com/v2/auth/authorize/?client_key=ck"))
             self.assertIn("scope=user.info.basic,video.upload,video.publish", url)
+            self.assertIn("code_challenge_method=S256", url)
+            challenge = url.split("code_challenge=")[1].split("&")[0]
+            self.assertRegex(challenge, r"^[A-Za-z0-9_-]{43}$")
+            state = url.split("state=")[1].split("&")[0]
             self.assertIn("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fapi%2Fpublications", url)
-            state = url.split("state=")[1]
             self.assertTrue((self.root / "tiktok_credentials.json").is_file())
 
             self.assertEqual(
@@ -277,6 +282,8 @@ class PublicationRoutesTests(unittest.TestCase):
             self.assertEqual(
                 (form["grant_type"], form["code"], form["client_secret"]), ("authorization_code", "abc", "cs")
             )
+            digest = hashlib.sha256(form["code_verifier"].encode("ascii")).digest()
+            self.assertEqual(base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii"), challenge)
             self.assertEqual(json.loads(token_file.read_text())["access_token"], "real-token")
             accounts = self.client.get("/api/publications/accounts").json["data"]["accounts"]
         tiktok = next(a for a in accounts if a["platform"] == "tiktok")
