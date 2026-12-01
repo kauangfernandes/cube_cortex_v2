@@ -181,6 +181,45 @@ class PublicationRoutesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         startfile.assert_called_once_with(str(self.video.parent))
 
+    def test_youtube_authorize_requires_client_secret_and_starts_flow(self) -> None:
+        secret = {"installed": {"client_id": "id.apps.googleusercontent.com", "client_secret": "s"}}
+        with patch.object(YouTubePublisher, "token_path", self.root / "youtube_token.json"):
+            missing = self.client.post("/api/publications/accounts/youtube/authorize")
+            self.assertEqual(missing.status_code, 400)
+
+            invalid = self.client.post(
+                "/api/publications/accounts/youtube",
+                json={"credentials": {"client_secret_json": {"installed": {}}}},
+            )
+            self.assertEqual(invalid.status_code, 400)
+
+            saved = self.client.post(
+                "/api/publications/accounts/youtube",
+                json={"credentials": {
+                    "client_secret_json": secret, "client_id": "id", "client_secret": "s",
+                }},
+            )
+            self.assertTrue(saved.json["data"]["authorization_required"])
+            self.assertTrue((self.root / "client_secret.json").is_file())
+
+            def fake_authorize(self_) -> tuple[str, str]:
+                self_.token_path.write_text(
+                    json.dumps({"token": "t", "refresh_token": "r"}), encoding="utf-8"
+                )
+                return "Krausverse", "@krausverse"
+
+            with patch.object(YouTubePublisher, "authorize", fake_authorize), patch.object(
+                publications_routes.threading, "Thread",
+                lambda target, args, daemon: type("T", (), {"start": lambda s: target(*args)})(),
+            ):
+                started = self.client.post("/api/publications/accounts/youtube/authorize")
+            self.assertEqual(started.status_code, 202)
+            state = self.client.get("/api/publications/accounts/youtube/authorize").json["data"]
+            self.assertEqual(state["status"], "done")
+            accounts = self.client.get("/api/publications/accounts").json["data"]["accounts"]
+        youtube = next(a for a in accounts if a["platform"] == "youtube")
+        self.assertEqual((youtube["status"], youtube["handle"]), ("connected", "@krausverse"))
+
     def test_accounts_hide_credentials_and_support_connect_and_disconnect(self) -> None:
         with patch.object(YouTubePublisher, "token_path", self.root / "missing.json"):
             saved = self.client.post(

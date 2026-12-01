@@ -438,6 +438,27 @@ function collectCredentials() {
     return credentials;
 }
 
+async function startYouTubeAuthorization() {
+    const url = "/api/publications/accounts/youtube/authorize";
+    await api.requestJson(url, { method: "POST" });
+    api.showToast("Abrindo a janela de autorização do Google. Conclua o consentimento no navegador.", "info");
+    const deadline = Date.now() + 5 * 60 * 1000;
+    while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const state = await api.requestJson(url);
+        if (state.status === "done") {
+            api.showToast(state.message);
+            await loadAccounts();
+            return;
+        }
+        if (state.status === "error") {
+            api.showToast(state.message, "error");
+            return;
+        }
+    }
+    api.showToast("Tempo esgotado aguardando a autorização do Google.", "error");
+}
+
 async function submitAuthModal(event) {
     event.preventDefault();
     const platform = authState.platform;
@@ -460,6 +481,12 @@ async function submitAuthModal(event) {
             return;
         }
         const saved = await api.requestJson(url, { method: "POST", body: JSON.stringify({ ...body, action: "connect" }) });
+        if (platform === "youtube" && saved.authorization_required) {
+            closeAuthModal();
+            await loadAccounts();
+            await startYouTubeAuthorization();
+            return;
+        }
         api.showToast(
             saved.status === "connected" ? "Conexão testada e salva." : `Salvo em modo assistido: ${saved.message}`,
             saved.status === "connected" ? "success" : "info",

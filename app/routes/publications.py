@@ -12,6 +12,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from app.database import DatabaseManager
 from app.publishers import PublisherRegistry
+from app.publishers.youtube_publisher import YouTubeAuthError, validate_client_secret
 
 publications_bp = Blueprint("publications", __name__)
 PLATFORMS = ("youtube", "tiktok", "instagram")
@@ -129,6 +130,8 @@ def save_account(platform: str) -> tuple[Response, int]:
 
     publisher = PublisherRegistry.get_publisher(platform)
     if action == "disconnect":
+        if platform == "youtube":
+            publisher.token_path.unlink(missing_ok=True)
         with DatabaseManager() as connection:
             connection.execute(
                 """INSERT INTO social_accounts (platform, status, updated_at)
@@ -145,6 +148,11 @@ def save_account(platform: str) -> tuple[Response, int]:
             stored = _account_credentials(connection, platform)
     if platform == "youtube" and action == "connect":
         credentials_dir = Path(publisher.token_path).parent
+        secret = credentials.get("client_secret_json")
+        if isinstance(secret, dict):
+            secret_ok, secret_message = validate_client_secret(secret)
+            if not secret_ok:
+                return _error(secret_message, 400, "invalid_credentials")
         try:
             for key, filename in _FILE_CREDENTIAL_KEYS.items():
                 if isinstance(credentials.get(key), dict):
@@ -180,7 +188,69 @@ def save_account(platform: str) -> tuple[Response, int]:
                 _now(),
             ),
         )
-    return _ok({"platform": platform, "status": status, "message": message})
+    return _ok({"platform": platform, "status": status, "message": message, **_authorization_hint(platform, publisher)})
+
+
+_auth_lock = threading.Lock()
+_auth_state: dict = {"status": "idle", "message": "", "account_name": None, "handle": None}
+
+
+def _authorization_hint(platform: str, publisher: object) -> dict:
+    """Indica ao front se o YouTube precisa abrir a autorização OAuth2 do Google."""
+    if platform != "youtube":
+        return {}
+    pending = publisher.client_secret_file().is_file() and publisher.needs_authorization()
+    return {"authorization_required": pending}
+
+
+def _set_auth_state(**values: object) -> None:
+    with _auth_lock:
+        _auth_state.update(values)
+
+
+def _run_youtube_authorization(publisher: object) -> None:
+    """Thread: abre o consentimento do Google, grava o token e conecta a conta com o canal real."""
+    try:
+        name, handle = publisher.authorize()
+        with DatabaseManager() as connection:
+            connection.execute(
+                """INSERT INTO social_accounts
+                       (platform, account_name, handle, status, credentials_json, updated_at)
+                   VALUES ('youtube', ?, ?, 'connected', '{}', ?)
+                   ON CONFLICT(platform) DO UPDATE SET account_name = excluded.account_name,
+                       handle = excluded.handle, status = 'connected',
+                       updated_at = excluded.updated_at""",
+                (name[:120], (handle or "")[:120] or None, _now()),
+            )
+        _set_auth_state(status="done", message=f"Canal conectado: {name}", account_name=name, handle=handle)
+    except YouTubeAuthError as exc:
+        _set_auth_state(status="error", message=str(exc))
+    except Exception as exc:  # noqa: BLE001 - a thread nunca deve falhar silenciosamente
+        _set_auth_state(status="error", message=f"Falha inesperada na autorização: {exc}")
+
+
+@publications_bp.post("/api/publications/accounts/youtube/authorize")
+def authorize_youtube() -> tuple[Response, int]:
+    """Inicia o OAuth2 local do YouTube em thread separada (abre o navegador)."""
+    publisher = PublisherRegistry.get_publisher("youtube")
+    if not publisher.client_secret_file().is_file():
+        return _error("Salve o client_secret do YouTube antes de autorizar.", 400, "missing_client_secret")
+    with _auth_lock:
+        if _auth_state["status"] == "pending" and time.time() - _auth_state.get("started", 0) < 300:
+            return _ok(dict(_auth_state), 202)
+        _auth_state.update(
+            status="pending", account_name=None, handle=None, started=time.time(),
+            message="Aguardando a autorização na janela do Google.",
+        )
+    threading.Thread(target=_run_youtube_authorization, args=(publisher,), daemon=True).start()
+    return _ok(dict(_auth_state), 202)
+
+
+@publications_bp.get("/api/publications/accounts/youtube/authorize")
+def youtube_authorization_status() -> tuple[Response, int]:
+    """Consulta o andamento da autorização OAuth2 do YouTube."""
+    with _auth_lock:
+        return _ok(dict(_auth_state))
 
 
 @publications_bp.get("/api/publications")
