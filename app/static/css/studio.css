@@ -1228,6 +1228,26 @@ h2 {
         #080a0f;
 }
 
+.twitch-ip-notice {
+    overflow: auto;
+    align-items: safe center;
+}
+
+.twitch-ip-notice .player-preview-content {
+    gap: 4px;
+    padding: 4px;
+}
+
+.twitch-ip-notice .player-preview-content span {
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.twitch-ip-notice .player-preview-content a {
+    padding: 5px 6px;
+    font-size: 11px;
+}
+
 .player-preview-card > img {
     position: absolute;
     inset: 0;

@@ -43,12 +43,10 @@ export class PlayerAdapter {
             const hostname = window.location.hostname;
             const isIp = hostname.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
             const params = new URLSearchParams({
+                parent: isIp ? "cubecortex.local" : hostname,
                 autoplay: "true",
                 muted: "true",
             });
-            const parents = new Set(["cubecortex.local", "localhost"]);
-            if (hostname && !isIp) parents.add(hostname);
-            for (const parent of parents) params.append("parent", parent);
             if (context.content_type === "vod" && mediaId) {
                 params.set("video", mediaId);
             } else {
@@ -66,7 +64,20 @@ export class PlayerAdapter {
                 "autoplay; encrypted-media; picture-in-picture",
                 container,
             );
-            if (isIp) window.dispatchEvent(new CustomEvent("cube:twitch-ip-parent"));
+            if (isIp) {
+                const card = document.createElement("div");
+                card.className = "player-preview-card twitch-ip-notice";
+                const content = document.createElement("div");
+                content.className = "player-preview-content";
+                const message = document.createElement("span");
+                message.textContent = "Twitch indisponível neste IP.";
+                const link = document.createElement("a");
+                link.href = "https://cubecortex.local:5000";
+                link.textContent = "Abrir Cube Cortex";
+                content.append(message, link);
+                card.append(content);
+                container.append(card);
+            }
             return;
         }
 
