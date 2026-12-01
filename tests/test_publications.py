@@ -18,6 +18,7 @@ from app.publishers import (
     TikTokPublisher,
     YouTubePublisher,
 )
+from app.routes import main_bp
 from app.routes import publications as publications_routes
 
 
@@ -337,6 +338,17 @@ class PublicationRoutesTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertLessEqual(len(response.json["data"]["caption"]), 100)
+
+
+class LegalPagesTests(unittest.TestCase):
+    def test_terms_and_privacy_pages(self) -> None:
+        app = Flask("app")
+        app.register_blueprint(main_bp)
+        client = app.test_client()
+        for path, title in (("/terms", "Termos de Serviço"), ("/privacy", "Política de Privacidade")):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(title, response.get_data(as_text=True))
 
 
 if __name__ == "__main__":

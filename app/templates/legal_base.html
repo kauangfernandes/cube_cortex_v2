@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0f19">
+    <title>{% block title %}{% endblock %} — Cube Cortex</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}">
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/favicon.ico') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/legal.css') }}">
+</head>
+<body>
+    <div class="legal-wrap">
+        <div class="legal-top">
+            <a class="legal-brand" href="/"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="40" height="40"> CUBE CORTEX</a>
+            <a class="legal-back" href="/">&larr; Voltar ao estúdio</a>
+        </div>
+        <main class="legal-card">
+            {% block content %}{% endblock %}
+        </main>
+        <p class="legal-foot">
+            <a href="/terms">Termos de Serviço</a>·<a href="/privacy">Política de Privacidade</a>
+        </p>
+    </div>
+</body>
+</html>

@@ -115,6 +115,61 @@ button:disabled {
     color: var(--cyan);
 }
 
+.brand-mark img {
+    width: 100%;
+    height: 100%;
+    border-radius: 10px;
+}
+
+.social-auth-legal {
+    display: grid;
+    gap: 6px;
+    padding: 12px 14px;
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.social-auth-legal-title {
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.copy-url {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--cyan);
+    background: transparent;
+    font: inherit;
+    font-size: 0.9rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.copy-url:hover {
+    border-color: var(--cyan);
+    background: rgba(0, 229, 255, 0.08);
+}
+
+.social-auth-legal-links {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.social-auth-legal-links a {
+    color: var(--muted);
+}
+
+.social-auth-legal-links a:hover {
+    color: var(--cyan);
+}
+
 .brand-mark svg {
     width: 100%;
     fill: none;

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">Cube Cortex</title>
+  <defs>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00F2EA"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <clipPath id="cube-clip">
+      <path d="M256 70 416 163V349L256 442 96 349V163Z"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0B0F19"/>
+  <path d="M256 70 416 163 256 256 96 163Z" fill="#00F2EA"/>
+  <path d="M96 163 256 256V442L96 349Z" fill="#7C3AED"/>
+  <path d="M416 163 256 256V442L416 349Z" fill="#4C6FE0"/>
+  <path d="M96 163 256 256 416 163M256 256V442" fill="none" stroke="#0B0F19" stroke-width="6"/>
+  <path d="M256 70 416 163V349L256 442 96 349V163Z" fill="none" stroke="url(#glow)" stroke-width="8" stroke-linejoin="round"/>
+  <g clip-path="url(#cube-clip)" fill="#0B0F19">
+    <rect x="129" y="242" width="14" height="28" rx="7"/>
+    <rect x="159" y="222" width="14" height="68" rx="7"/>
+    <rect x="189" y="198" width="14" height="116" rx="7"/>
+    <rect x="219" y="172" width="14" height="168" rx="7"/>
+    <rect x="249" y="156" width="14" height="200" rx="7"/>
+    <rect x="279" y="172" width="14" height="168" rx="7"/>
+    <rect x="309" y="198" width="14" height="116" rx="7"/>
+    <rect x="339" y="222" width="14" height="68" rx="7"/>
+    <rect x="369" y="242" width="14" height="28" rx="7"/>
+  </g>
+</svg>

@@ -1,0 +1,35 @@
+{% extends "legal_base.html" %}
+{% block title %}Política de Privacidade{% endblock %}
+{% block content %}
+<h1>Política de Privacidade — Cube Cortex</h1>
+<p class="legal-updated">Última atualização: 2025</p>
+
+<h2>1. Funcionamento local (local-first)</h2>
+<p>O Cube Cortex opera de forma local. Vídeos, clipes, metadados e configurações permanecem no seu computador. Não existe conta do Cube Cortex nem servidor próprio que receba seus dados.</p>
+
+<h2>2. Dados armazenados</h2>
+<ul>
+    <li><strong>Credenciais e tokens OAuth2</strong> (YouTube, TikTok, Instagram): guardados exclusivamente em <code>storage/credentials/</code> no seu dispositivo.</li>
+    <li><strong>Publicações, contas conectadas e clipes</strong>: guardados no banco SQLite local.</li>
+    <li>Esses dados não são enviados ao Cube Cortex nem a terceiros, exceto às APIs oficiais das plataformas que você escolheu usar.</li>
+</ul>
+
+<h2>2.1 Comunicação com as plataformas</h2>
+<p>Ao publicar, o software envia o vídeo, o título, a legenda e as hashtags diretamente do seu computador para a API da plataforma escolhida (Google/YouTube, TikTok ou Meta/Instagram), usando o token que você autorizou. O tratamento desses dados pela plataforma segue a política de privacidade dela.</p>
+
+<h2>3. Sem venda ou compartilhamento</h2>
+<p>Não vendemos, alugamos nem compartilhamos seus dados com terceiros. Não há rastreamento, análise de uso ou publicidade.</p>
+
+<h2>4. Como revogar o acesso</h2>
+<ul>
+    <li>No estúdio: aba Publicações → abra a conta → <strong>Desconectar Conta</strong>.</li>
+    <li>Apague os arquivos em <code>storage/credentials/</code> para remover tokens locais.</li>
+    <li>Na plataforma: Google em <em>myaccount.google.com/permissions</em>; TikTok em Configurações → Segurança e permissões → Apps; Instagram/Meta em Configurações → Apps e sites.</li>
+</ul>
+
+<h2>5. Segurança</h2>
+<p>Proteja seu computador e a pasta <code>storage/credentials/</code>; ela é ignorada pelo Git para evitar publicação acidental. Não compartilhe esses arquivos.</p>
+
+<h2>6. Contato e alterações</h2>
+<p>Esta política pode mudar com novas versões do software. Veja também os <a href="/terms">Termos de Serviço</a>.</p>
+{% endblock %}

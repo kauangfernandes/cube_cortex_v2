@@ -12,6 +12,18 @@ def index() -> str:
     return render_template("index.html")
 
 
+@main_bp.get("/terms")
+def terms() -> str:
+    """Termos de Serviço."""
+    return render_template("terms.html")
+
+
+@main_bp.get("/privacy")
+def privacy() -> str:
+    """Política de Privacidade."""
+    return render_template("privacy.html")
+
+
 @main_bp.get("/api/health")
 def health() -> tuple[Response, int]:
     """Retorna o estado do serviço e as configurações persistidas."""

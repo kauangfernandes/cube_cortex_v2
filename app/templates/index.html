@@ -6,6 +6,8 @@
     <meta name="theme-color" content="#0b0d12">
     <meta name="description" content="Estúdio local de captura e edição do Cube Cortex v2">
     <title>Cube Cortex v2 | Estúdio</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}">
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/favicon.ico') }}">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio.css') }}">
 </head>
@@ -22,11 +24,7 @@
             </button>
             <a class="brand" href="/" aria-label="Cube Cortex, início">
                 <span class="brand-mark" aria-hidden="true">
-                    <svg viewBox="0 0 40 40">
-                        <path d="M20 3 35 11.5v17L20 37 5 28.5v-17L20 3Z"></path>
-                        <path d="m12 15 8-4.5 8 4.5v10l-8 4.5-8-4.5V15Z"></path>
-                        <path d="M20 10.5v19M12 15l16 10m0-10L12 25"></path>
-                    </svg>
+                    <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="40" height="40">
                 </span>
                 <span class="brand-copy">
                     <strong>CUBE <span>CORTEX</span></strong>
@@ -588,6 +586,12 @@
                     <input type="text" id="social-auth-handle" placeholder="@krausverse ou @krausverseclips" maxlength="120">
                 </label>
                 <div id="social-auth-fields"></div>
+                <div class="social-auth-legal" id="social-auth-legal" hidden>
+                    <span class="social-auth-legal-title">URLs para o formulário do app (clique para copiar)</span>
+                    <button type="button" class="copy-url" data-copy-url="http://127.0.0.1:5000/terms"><i class="fa-regular fa-copy" aria-hidden="true"></i> http://127.0.0.1:5000/terms</button>
+                    <button type="button" class="copy-url" data-copy-url="http://127.0.0.1:5000/privacy"><i class="fa-regular fa-copy" aria-hidden="true"></i> http://127.0.0.1:5000/privacy</button>
+                </div>
+                <p class="social-auth-legal-links"><a href="/terms" target="_blank" rel="noopener noreferrer">Termos de Serviço</a> · <a href="/privacy" target="_blank" rel="noopener noreferrer">Política de Privacidade</a></p>
                 <div class="social-auth-actions">
                     <button type="button" class="secondary-button danger-button" id="social-auth-disconnect">Desconectar Conta</button>
                     <button type="submit" class="primary-button" id="social-auth-save">Testar &amp; Salvar Conexão</button>

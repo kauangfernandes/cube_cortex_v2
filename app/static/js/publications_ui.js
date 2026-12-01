@@ -370,6 +370,19 @@ function secretField(field, input) {
 }
 
 function openAuthModal(account) {
+    if (!openAuthModal.copyBound) {
+        openAuthModal.copyBound = true;
+        $("#social-auth-legal").addEventListener("click", async (event) => {
+            const button = event.target.closest("[data-copy-url]");
+            if (!button) return;
+            try {
+                await navigator.clipboard.writeText(button.dataset.copyUrl);
+                api.showToast("URL copiada.");
+            } catch {
+                api.showToast("Não foi possível copiar a URL.", "error");
+            }
+        });
+    }
     const guide = AUTH_GUIDES[account.platform];
     authState.platform = account.platform;
     authState.account = account;
@@ -409,6 +422,7 @@ function openAuthModal(account) {
         label.append(field.secret ? secretField(field, input) : input);
         fields.append(label);
     }
+    $("#social-auth-legal").hidden = account.platform !== "tiktok";
     $("#social-auth-disconnect").hidden = !account.connected && account.status !== "connected";
     $("#social-auth-modal").hidden = false;
     $("#social-auth-handle").focus();
