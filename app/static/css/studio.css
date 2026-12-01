@@ -3583,6 +3583,17 @@ button.toast-main {
 .pub-footer .pub-actions { margin-left: auto; align-self: flex-end; align-items: flex-end; flex-wrap: nowrap; }
 .pub-footer .pub-actions button { height: 44px; min-height: 44px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; white-space: nowrap; }
 .pub-footer { padding-bottom: 22px; }
+
+/* Escala tipográfica dos formulários de Publicações */
+.pub-composer .field-label { font-size: 0.9rem; font-weight: 600; color: #e6eaf2; }
+.pub-composer .field-label input, .pub-composer .field-label select, .pub-composer .field-label textarea,
+.pub-queue-header select, .pub-clip-filters input, .pub-clip-filters select {
+    font-size: 1rem; line-height: 1.5; padding: 0.65rem 0.85rem; font-weight: 400;
+}
+#view-connections .form-text, #view-connections .invalid-feedback { font-size: 0.875rem; font-weight: 400; }
+.pub-composer .secondary-button, .pub-composer .primary-button, .pub-pill { font-size: 0.92rem; }
+.pub-footer .field-label select, .pub-footer .field-label input,
+.pub-footer .pub-actions button { height: 46px; min-height: 46px; }
 .secondary-button.is-quiet { opacity: 0.45; cursor: not-allowed; background: transparent; }
 .pub-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .pub-tab { border: 1px solid var(--line); background: var(--panel-soft); color: var(--muted); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
