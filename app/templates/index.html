@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="pt-BR">
 <head>
     <meta charset="utf-8">
@@ -464,50 +464,83 @@
                     <h2 id="pub-composer-title">Compositor multi-plataforma</h2>
                     <div class="pub-empty" id="pub-composer-empty">Selecione um clipe editado abaixo ou use <strong>Enviar para Publicações</strong> na aba Clipes.</div>
                     <form id="pub-composer-form" class="pub-composer" hidden>
-                        <div class="pub-clip-bar">
-                            <div class="pub-clip-fields">
-                                <label class="field-label">Clipe
-                                <select id="pub-clip-select"></select>
-                            </label>
-                                <fieldset class="pub-platforms">
-                            <legend>Plataformas</legend>
-                            <label><input type="checkbox" name="pub-platform" value="youtube" checked> <i class="fa-brands fa-youtube pf-youtube" aria-hidden="true"></i> YouTube Shorts</label>
-                            <label><input type="checkbox" name="pub-platform" value="tiktok"> <i class="fa-brands fa-tiktok pf-tiktok" aria-hidden="true"></i> TikTok</label>
-                            <label><input type="checkbox" name="pub-platform" value="instagram"> <i class="fa-brands fa-instagram pf-instagram" aria-hidden="true"></i> Instagram Reels</label>
-                        </fieldset>
+                        <div class="pub-topbar">
+                            <div class="pub-clip-picker" id="pub-clip-picker">
+                                <button type="button" class="pub-clip-trigger" id="pub-clip-trigger" aria-haspopup="listbox" aria-expanded="false">
+                                    <img id="pub-clip-trigger-thumb" class="pub-clip-thumb" alt="" hidden>
+                                    <span class="pub-clip-trigger-text">
+                                        <small>Clipe</small>
+                                        <strong id="pub-clip-trigger-title">Selecione um clipe</strong>
+                                    </span>
+                                    <i class="fa-solid fa-chevron-down pub-clip-chevron" aria-hidden="true"></i>
+                                </button>
+                                <div class="pub-clip-panel" id="pub-clip-panel" hidden>
+                                    <div class="pub-clip-filters">
+                                        <input id="pub-clip-search" type="search" placeholder="Buscar por título ou canal" autocomplete="off" aria-label="Buscar clipe">
+                                        <select id="pub-clip-source" aria-label="Plataforma de origem">
+                                            <option value="">Todas</option>
+                                            <option value="youtube">YouTube</option>
+                                            <option value="tiktok">TikTok</option>
+                                            <option value="twitch">Twitch</option>
+                                            <option value="kick">Kick</option>
+                                        </select>
+                                        <select id="pub-clip-sort" aria-label="Ordenação">
+                                            <option value="recent">Mais recentes</option>
+                                            <option value="score">Maior Score Viral</option>
+                                        </select>
+                                    </div>
+                                    <div class="pub-clip-list" id="pub-clip-list" role="listbox" aria-label="Clipes"></div>
+                                </div>
                             </div>
-                            <video id="pub-clip-preview" class="pub-clip-preview" controls muted preload="metadata"></video>
+                            <div class="pub-pills" role="group" aria-label="Plataformas de destino">
+                                <button type="button" class="pub-pill pub-pill-youtube is-active" data-pill-platform="youtube" aria-pressed="true"><i class="fa-brands fa-youtube" aria-hidden="true"></i> YouTube Shorts</button>
+                                <button type="button" class="pub-pill pub-pill-tiktok" data-pill-platform="tiktok" aria-pressed="false"><i class="fa-brands fa-tiktok" aria-hidden="true"></i> TikTok</button>
+                                <button type="button" class="pub-pill pub-pill-instagram" data-pill-platform="instagram" aria-pressed="false"><i class="fa-brands fa-instagram" aria-hidden="true"></i> Instagram Reels</button>
+                            </div>
                         </div>
-                        <div class="pub-tabs" id="pub-tabs" role="tablist"></div>
-                        <div class="pub-editor">
-                            <label class="field-label">Título / legenda curta
-                                <input id="pub-title" type="text" autocomplete="off">
-                            </label>
-                            <label class="field-label" id="pub-caption-label">Descrição
-                                <textarea id="pub-caption" rows="4"></textarea>
-                            </label>
-                            <label class="field-label">Hashtags
-                                <input id="pub-hashtags" type="text" placeholder="#gaming #clutch" autocomplete="off">
-                            </label>
-                            <p class="pub-counter" id="pub-counter" aria-live="polite"></p>
-                            <button class="secondary-button" id="pub-adapt" type="button">Adaptar Copy com IA</button>
+                        <div class="pub-body">
+                            <div class="pub-preview">
+                                <div class="pub-preview-frame">
+                                    <video id="pub-clip-preview" class="pub-clip-preview" controls muted preload="metadata"></video>
+                                    <img id="pub-clip-cover" class="pub-clip-preview" alt="Capa do clipe" hidden>
+                                </div>
+                                <button type="button" class="secondary-button" id="pub-preview-toggle"><i class="fa-regular fa-image" aria-hidden="true"></i> Ver capa</button>
+                            </div>
+                            <div class="pub-writing">
+                                <div class="pub-tabs" id="pub-tabs" role="tablist"></div>
+                                <div class="pub-editor">
+                                    <label class="field-label">Título / legenda curta
+                                        <input id="pub-title" type="text" autocomplete="off">
+                                    </label>
+                                    <label class="field-label pub-caption-field" id="pub-caption-label">Descrição
+                                        <textarea id="pub-caption" rows="6"></textarea>
+                                    </label>
+                                    <label class="field-label">Hashtags
+                                        <input id="pub-hashtags" type="text" placeholder="#gaming #clutch" autocomplete="off">
+                                    </label>
+                                    <div class="pub-editor-foot">
+                                        <p class="pub-counter" id="pub-counter" aria-live="polite"></p>
+                                        <button class="secondary-button" id="pub-adapt" type="button"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Adaptar Copy com IA</button>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                        <div class="pub-options">
+                        <div class="pub-footer">
                             <label class="field-label">Privacidade
                                 <select id="pub-privacy">
                                     <option value="public">Público</option>
                                     <option value="unlisted">Não listado</option>
-                                    <option value="private">Privado / Rascunho TikTok</option>
+                                    <option value="private">Privado / Rascunho</option>
                                 </select>
                             </label>
                             <label class="field-label">Agendar para
                                 <input id="pub-schedule" type="datetime-local">
                             </label>
-                        </div>
-                        <div class="pub-actions">
-                            <button class="primary-button" id="pub-publish-now" type="button">Publicar Agora</button>
-                            <button class="secondary-button" id="pub-schedule-btn" type="button">Agendar</button>
-                            <button class="secondary-button" id="pub-assisted" type="button">Copiar Texto + Abrir Pasta do Vídeo</button>
+                            <div class="pub-actions">
+                                <button class="primary-button" id="pub-publish-now" type="button">Publicar Agora</button>
+                                <button class="secondary-button" id="pub-schedule-btn" type="button">Agendar</button>
+                                <button class="secondary-button" id="pub-assisted" type="button">Copiar Texto + Abrir Pasta do Vídeo</button>
+                            </div>
                         </div>
                     </form>
                 </section>

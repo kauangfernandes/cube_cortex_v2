@@ -31,7 +31,105 @@ function parseTags(text) {
 }
 
 function selectedPlatforms() {
-    return [...document.querySelectorAll('input[name="pub-platform"]:checked')].map((box) => box.value);
+    return [...document.querySelectorAll(".pub-pill.is-active")].map((pill) => pill.dataset.pillPlatform);
+}
+
+const PAGE_SIZE = 10;
+const picker = { shown: PAGE_SIZE };
+
+function filteredClips() {
+    const query = $("#pub-clip-search").value.trim().toLowerCase();
+    const source = $("#pub-clip-source").value;
+    const list = ui.clips.filter((clip) => {
+        if (source && clip.platform !== source) return false;
+        const haystack = `${clip.title || ""} ${clip.channel_name || ""}`.toLowerCase();
+        return !query || haystack.includes(query);
+    });
+    if ($("#pub-clip-sort").value === "score") {
+        list.sort((a, b) => (b.viral_score || 0) - (a.viral_score || 0) || b.id - a.id);
+    } else {
+        list.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id);
+    }
+    return list;
+}
+
+function clipItem(clip) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.role = "option";
+    item.className = "pub-clip-item";
+    item.setAttribute("aria-selected", String(clip.id === ui.clipId));
+    item.classList.toggle("is-selected", clip.id === ui.clipId);
+    const thumb = document.createElement("img");
+    thumb.className = "pub-clip-thumb";
+    thumb.alt = "";
+    thumb.loading = "lazy";
+    thumb.src = clip.thumbnail_url || "";
+    thumb.hidden = !clip.thumbnail_url;
+    const text = document.createElement("span");
+    text.className = "pub-clip-item-text";
+    const title = document.createElement("strong");
+    title.textContent = clip.title || "Sem título";
+    const channel = document.createElement("small");
+    channel.textContent = clip.channel_name || "Canal";
+    text.append(title, channel);
+    const score = document.createElement("span");
+    score.className = "pub-score";
+    score.textContent = `Score ${Number(clip.viral_score || 0).toFixed(1)}`;
+    item.append(thumb, text, score);
+    item.addEventListener("click", () => {
+        selectClip(clip.id);
+        togglePicker(false);
+    });
+    return item;
+}
+
+function renderClipList(reset = false) {
+    const list = $("#pub-clip-list");
+    if (reset) {
+        picker.shown = PAGE_SIZE;
+        list.scrollTop = 0;
+    }
+    const clips = filteredClips();
+    list.replaceChildren(...clips.slice(0, picker.shown).map(clipItem));
+    if (!clips.length) {
+        const empty = document.createElement("p");
+        empty.className = "pub-empty";
+        empty.textContent = "Nenhum clipe encontrado.";
+        list.append(empty);
+    }
+}
+
+function loadMoreClips() {
+    const list = $("#pub-clip-list");
+    if (list.scrollTop + list.clientHeight < list.scrollHeight - 20) return;
+    if (picker.shown >= filteredClips().length) return;
+    picker.shown += PAGE_SIZE;
+    const top = list.scrollTop;
+    renderClipList();
+    list.scrollTop = top;
+}
+
+function togglePicker(open) {
+    $("#pub-clip-panel").hidden = !open;
+    $("#pub-clip-trigger").setAttribute("aria-expanded", String(open));
+    $("#pub-clip-picker").classList.toggle("is-open", open);
+    if (open) renderClipList(true);
+}
+
+function showPreview(mode) {
+    const cover = mode === "cover" && currentClip()?.thumbnail_url;
+    $("#pub-clip-preview").hidden = Boolean(cover);
+    $("#pub-clip-cover").hidden = !cover;
+    if (cover) $("#pub-clip-preview").pause();
+    const toggle = $("#pub-preview-toggle");
+    toggle.dataset.mode = cover ? "cover" : "video";
+    toggle.replaceChildren();
+    const icon = document.createElement("i");
+    icon.className = cover ? "fa-solid fa-film" : "fa-regular fa-image";
+    icon.setAttribute("aria-hidden", "true");
+    toggle.append(icon, document.createTextNode(cover ? " Ver vídeo editado" : " Ver capa"));
+    toggle.disabled = !currentClip()?.thumbnail_url;
 }
 
 function currentClip() {
@@ -131,10 +229,15 @@ function selectClip(clipId) {
     $("#pub-composer-empty").hidden = Boolean(clip);
     $("#pub-composer-form").hidden = !clip;
     if (!clip) return;
-    $("#pub-clip-select").value = String(clip.id);
+    const triggerThumb = $("#pub-clip-trigger-thumb");
+    triggerThumb.src = clip.thumbnail_url || "";
+    triggerThumb.hidden = !clip.thumbnail_url;
+    $("#pub-clip-trigger-title").textContent = clip.title || "Sem título";
     const video = $("#pub-clip-preview");
     video.src = clip.file_url || "";
-    if (clip.thumbnail_url) video.poster = clip.thumbnail_url;
+    video.poster = clip.thumbnail_url || "";
+    $("#pub-clip-cover").src = clip.thumbnail_url || "";
+    showPreview("video");
     renderTabs();
     loadActiveDraft();
 }
@@ -142,14 +245,7 @@ function selectClip(clipId) {
 async function loadClips() {
     const data = await api.requestJson("/api/clips?status=edited");
     ui.clips = data.clips.filter((clip) => clip.file_url);
-    const select = $("#pub-clip-select");
-    select.replaceChildren();
-    for (const clip of ui.clips) {
-        const option = document.createElement("option");
-        option.value = String(clip.id);
-        option.textContent = `#${clip.id} — ${clip.title || "Sem título"}`;
-        select.append(option);
-    }
+    renderClipList(true);
     if (ui.clipId && !currentClip()) ui.clipId = null;
     if (ui.clips.length && !ui.clipId) selectClip(ui.clips[0].id);
 }
@@ -550,9 +646,22 @@ export async function sendClipToPublications(clip) {
 
 export function initializePublications(helpers) {
     api = helpers;
-    $("#pub-clip-select").addEventListener("change", (event) => selectClip(Number(event.target.value)));
-    document.querySelectorAll('input[name="pub-platform"]').forEach((box) => box.addEventListener("change", () => {
+    $("#pub-clip-trigger").addEventListener("click", () => togglePicker($("#pub-clip-panel").hidden));
+    $("#pub-clip-list").addEventListener("scroll", loadMoreClips);
+    for (const id of ["#pub-clip-search", "#pub-clip-source", "#pub-clip-sort"]) {
+        $(id).addEventListener("input", () => renderClipList(true));
+    }
+    document.addEventListener("click", (event) => {
+        if (!$("#pub-clip-panel").hidden && !event.target.closest("#pub-clip-picker")) togglePicker(false);
+    });
+    $("#pub-preview-toggle").addEventListener("click", (event) => {
+        showPreview(event.currentTarget.dataset.mode === "cover" ? "video" : "cover");
+    });
+    document.querySelectorAll(".pub-pill").forEach((pill) => pill.addEventListener("click", () => {
         saveActiveDraft();
+        const active = !pill.classList.contains("is-active");
+        pill.classList.toggle("is-active", active);
+        pill.setAttribute("aria-pressed", String(active));
         renderTabs();
         loadActiveDraft();
     }));
