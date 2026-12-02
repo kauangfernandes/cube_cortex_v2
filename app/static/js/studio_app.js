@@ -831,7 +831,7 @@ function createViralBadge(clip) {
 function createClipCard(clip, viewStatus) {
     const card = document.createElement("article");
     card.className = "clip-card";
-    if (viewStatus === "active" || viewStatus === "captured") {
+    if (viewStatus === "captured") {
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.className = "clip-select";
@@ -1499,11 +1499,15 @@ function updateBatchControls() {
     });
     document.querySelectorAll("[data-batch-progress]").forEach((element) => {
         element.hidden = !batchAnalysis.running;
-        element.querySelector("[data-batch-label]").textContent =
-            `Analisando fila: ${batchAnalysis.completed} / ${batchAnalysis.total}...${batchAnalysis.current_title ? ` ${batchAnalysis.current_title}` : ""}`;
+        const label = element.querySelector("[data-batch-label]");
+        if (label) {
+            label.textContent = `Analisando fila: ${batchAnalysis.completed} / ${batchAnalysis.total}...${batchAnalysis.current_title ? ` ${batchAnalysis.current_title}` : ""}`;
+        }
         const progress = element.querySelector("progress");
-        progress.max = Math.max(1, batchAnalysis.total);
-        progress.value = batchAnalysis.completed;
+        if (progress) {
+            progress.max = Math.max(1, batchAnalysis.total);
+            progress.value = batchAnalysis.completed;
+        }
     });
     const analyze = document.querySelector(".analyze-clip-button");
     if (analyze && openDetailClip) {
