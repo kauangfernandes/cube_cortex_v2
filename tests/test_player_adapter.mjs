@@ -69,12 +69,13 @@ test("live Twitch usa HLS local e libera o player ao trocar de canal", async (t)
     globalThis.document = {
         querySelector: () => ({}),
         createElement: (tagName) => ({
-            tagName, setAttribute() {}, addEventListener() {},
+            tagName, children: [], append(child) { this.children.push(child); }, setAttribute() {}, addEventListener() {},
         }),
     };
     t.after(() => delete globalThis.window);
     t.after(() => delete globalThis.document);
     t.mock.method(PlayerAdapter, "showPlayer", () => {});
+    t.mock.method(PlayerAdapter, "createTwitchControls", () => {});
     const fetchMock = t.mock.method(globalThis, "fetch", async () => ({
         ok: true, json: async () => ({ status: "ok", data: { playback_url: "/api/studio/twitch-hls/resource/test" } }),
     }));
@@ -86,9 +87,10 @@ test("live Twitch usa HLS local e libera o player ao trocar de canal", async (t)
     PlayerAdapter.mount({ platform: "twitch", is_live: true, channel_handle: "canal" }, container);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchMock.mock.calls[0].arguments[0], "/api/studio/twitch-hls?channel=canal");
-    assert.equal(container.children[0].tagName, "video");
-    assert.equal(container.children[0].controls, true);
-    assert.equal(container.children[0].muted, true);
+    const video = container.children[0].children[0];
+    assert.equal(video.tagName, "video");
+    assert.notEqual(video.controls, true);
+    assert.equal(video.muted, true);
     assert.deepEqual(calls, [["source", "/api/studio/twitch-hls/resource/test"], ["attach", "video"]]);
     PlayerAdapter.clear(container);
     assert.deepEqual(calls.at(-1), ["destroy"]);
@@ -99,11 +101,12 @@ test("live Twitch offline mostra uma alternativa em vez de um iframe", async (t)
     globalThis.window = {};
     globalThis.document = {
         querySelector: () => ({}),
-        createElement: () => ({ setAttribute() {}, addEventListener() {} }),
+        createElement: () => ({ append() {}, setAttribute() {}, addEventListener() {} }),
     };
     t.after(() => delete globalThis.window);
     t.after(() => delete globalThis.document);
     t.mock.method(PlayerAdapter, "showPlayer", () => {});
+    t.mock.method(PlayerAdapter, "createTwitchControls", () => {});
     const preview = t.mock.method(PlayerAdapter, "appendPreview", () => {});
     t.mock.method(globalThis, "fetch", async () => ({
         ok: false, json: async () => ({ status: "error", error: { message: "Canal offline." } }),
@@ -119,11 +122,12 @@ test("resposta atrasada não reabre player Twitch após removê-lo", async (t) =
     globalThis.window = {};
     globalThis.document = {
         querySelector: () => ({}),
-        createElement: () => ({ setAttribute() {}, addEventListener() {} }),
+        createElement: () => ({ append() {}, setAttribute() {}, addEventListener() {} }),
     };
     t.after(() => delete globalThis.window);
     t.after(() => delete globalThis.document);
     t.mock.method(PlayerAdapter, "showPlayer", () => {});
+    t.mock.method(PlayerAdapter, "createTwitchControls", () => {});
     const preview = t.mock.method(PlayerAdapter, "appendPreview", () => {});
     let finish;
     const fetchMock = t.mock.method(globalThis, "fetch", () => new Promise((resolve) => { finish = resolve; }));
@@ -135,4 +139,77 @@ test("resposta atrasada não reabre player Twitch após removê-lo", async (t) =
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(container.children.length, 0);
     assert.equal(preview.mock.callCount(), 0);
+});
+
+test("controles Twitch operam o vídeo e limpam seus listeners", async (t) => {
+    class Element extends EventTarget {
+        constructor() {
+            super();
+            this.children = [];
+            this.attributes = {};
+            const classes = new Set();
+            this.classList = {
+                add: (name) => classes.add(name),
+                remove: (name) => classes.delete(name),
+                contains: (name) => classes.has(name),
+            };
+        }
+        append(...children) { this.children.push(...children); }
+        setAttribute(name, value) { this.attributes[name] = value; }
+        replaceChildren() { this.children = []; }
+    }
+    const doc = new EventTarget();
+    doc.createElement = () => new Element();
+    doc.querySelector = () => ({});
+    globalThis.document = doc;
+    t.after(() => delete globalThis.document);
+    const video = new Element();
+    Object.assign(video, {
+        paused: true, muted: true, volume: 1, currentTime: 0,
+        seekable: { length: 1, start: () => 10, end: () => 100 },
+        play() { this.paused = false; this.dispatchEvent(new Event("play")); return Promise.resolve(); },
+        pause() { this.paused = true; this.dispatchEvent(new Event("pause")); },
+    });
+    const wrapper = new Element();
+    const player = { controller: new AbortController(), hls: { liveSyncPosition: 95, destroy() {} } };
+    const container = new Element();
+    PlayerAdapter.hlsPlayers.set(container, player);
+    PlayerAdapter.createTwitchControls(wrapper, video, player);
+    const [controls, status] = wrapper.children;
+    const [left, fullscreen] = controls.children;
+    const [play, mute, volume, live] = left.children;
+
+    play.dispatchEvent(new Event("click"));
+    assert.equal(video.paused, false);
+    assert.equal(play.attributes["aria-label"], "Pausar");
+    play.dispatchEvent(new Event("click"));
+    assert.equal(video.paused, true);
+    mute.dispatchEvent(new Event("click"));
+    assert.equal(video.muted, false);
+    volume.value = "0.35";
+    volume.dispatchEvent(new Event("input"));
+    assert.equal(video.volume, 0.35);
+    assert.equal(video.muted, false);
+    live.dispatchEvent(new Event("click"));
+    assert.equal(video.currentTime, 95);
+    assert.equal(video.paused, false);
+    video.seekable = { length: 0 };
+    live.dispatchEvent(new Event("click"));
+    assert.equal(status.hidden, false);
+    assert.match(status.textContent, /não está pronta/);
+    wrapper.requestFullscreen = () => {
+        doc.fullscreenElement = wrapper;
+        doc.dispatchEvent(new Event("fullscreenchange"));
+        return Promise.resolve();
+    };
+    fullscreen.dispatchEvent(new Event("click"));
+    assert.equal(fullscreen.attributes["aria-label"], "Sair da tela cheia");
+    wrapper.dispatchEvent(new Event("pointerenter"));
+    assert.equal(wrapper.classList.contains("is-controls-visible"), true);
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    assert.equal(wrapper.classList.contains("is-controls-visible"), false);
+    PlayerAdapter.clear(container);
+    assert.equal(player.controller.signal.aborted, true);
+    play.dispatchEvent(new Event("click"));
+    assert.equal(video.paused, false);
 });

@@ -142,6 +142,7 @@ export class PlayerAdapter {
         const player = this.hlsPlayers.get(container);
         if (player) {
             this.hlsPlayers.delete(container);
+            clearTimeout(player.controlsTimer);
             player.controller.abort();
             player.hls?.destroy();
         }
@@ -152,20 +153,23 @@ export class PlayerAdapter {
     }
 
     static mountTwitchLive(context, channel, container) {
+        const player = { controller: new AbortController(), hls: null, controlsTimer: null };
+        this.hlsPlayers.set(container, player);
+        const wrapper = document.createElement("div");
+        wrapper.className = "twitch-player";
         const video = document.createElement("video");
         video.className = "player-media";
-        video.controls = true;
         video.autoplay = true;
         video.muted = true;
         video.playsInline = true;
         video.preload = "metadata";
         video.setAttribute("muted", "");
         video.setAttribute("aria-label", context.title || "Live da Twitch");
-        container.append(video);
+        wrapper.append(video);
+        this.createTwitchControls(wrapper, video, player);
+        container.append(wrapper);
         this.showPlayer();
 
-        const player = { controller: new AbortController(), hls: null };
-        this.hlsPlayers.set(container, player);
         const fail = (message) => {
             if (this.hlsPlayers.get(container) !== player) return;
             this.clear(container);
@@ -200,6 +204,148 @@ export class PlayerAdapter {
                 if (error.name !== "AbortError") fail("Não foi possível carregar a live da Twitch.");
             }
         })();
+    }
+
+    static createTwitchControls(wrapper, video, player) {
+        const signal = player.controller.signal;
+        const controls = document.createElement("div");
+        controls.className = "twitch-controls";
+        const left = document.createElement("div");
+        left.className = "twitch-controls-left";
+        const makeButton = (label, iconClass) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "twitch-control-button";
+            button.setAttribute("aria-label", label);
+            button.title = label;
+            const icon = document.createElement("i");
+            icon.className = `fa-solid ${iconClass}`;
+            icon.setAttribute("aria-hidden", "true");
+            button.append(icon);
+            return { button, icon };
+        };
+        const play = makeButton("Reproduzir", "fa-play");
+        const mute = makeButton("Ativar som", "fa-volume-xmark");
+        const volume = document.createElement("input");
+        volume.className = "twitch-volume";
+        volume.type = "range";
+        volume.min = "0";
+        volume.max = "1";
+        volume.step = "0.01";
+        volume.value = "0";
+        volume.setAttribute("aria-label", "Volume");
+        const live = document.createElement("button");
+        live.type = "button";
+        live.className = "twitch-live-button";
+        live.textContent = "● AO VIVO";
+        live.setAttribute("aria-label", "Ir para a transmissão ao vivo");
+        live.title = "Ir para a transmissão ao vivo";
+        const fullscreen = makeButton("Tela cheia", "fa-expand");
+        const status = document.createElement("span");
+        status.className = "twitch-player-status";
+        status.setAttribute("role", "status");
+        status.hidden = true;
+        left.append(play.button, mute.button, volume, live);
+        controls.append(left, fullscreen.button);
+        wrapper.append(controls, status);
+
+        const reportError = (message) => {
+            if (signal.aborted) return;
+            status.textContent = message;
+            status.hidden = false;
+        };
+        const startPlayback = () => {
+            status.hidden = true;
+            try {
+                video.play().catch(() => reportError("Não foi possível iniciar a reprodução."));
+            } catch {
+                reportError("Não foi possível iniciar a reprodução.");
+            }
+        };
+        const updatePlay = () => {
+            const label = video.paused ? "Reproduzir" : "Pausar";
+            play.button.setAttribute("aria-label", label);
+            play.button.title = label;
+            play.icon.className = `fa-solid ${video.paused ? "fa-play" : "fa-pause"}`;
+        };
+        let lastVolume = video.volume || 1;
+        const updateVolume = () => {
+            const muted = video.muted || video.volume === 0;
+            volume.value = String(muted ? 0 : video.volume);
+            const label = muted ? "Ativar som" : "Silenciar";
+            mute.button.setAttribute("aria-label", label);
+            mute.button.title = label;
+            mute.icon.className = `fa-solid ${muted ? "fa-volume-xmark" : "fa-volume-high"}`;
+        };
+        const showControls = () => {
+            wrapper.classList.add("is-controls-visible");
+            clearTimeout(player.controlsTimer);
+            player.controlsTimer = setTimeout(() => wrapper.classList.remove("is-controls-visible"), 2000);
+        };
+        wrapper.addEventListener("pointerenter", showControls, { signal });
+        wrapper.addEventListener("pointermove", showControls, { signal });
+        wrapper.addEventListener("pointerdown", showControls, { signal });
+        wrapper.addEventListener("pointerleave", () => {
+            clearTimeout(player.controlsTimer);
+            wrapper.classList.remove("is-controls-visible");
+        }, { signal });
+        video.addEventListener("play", updatePlay, { signal });
+        video.addEventListener("pause", updatePlay, { signal });
+        video.addEventListener("volumechange", updateVolume, { signal });
+        play.button.addEventListener("click", () => {
+            if (video.paused) startPlayback();
+            else video.pause();
+        }, { signal });
+        mute.button.addEventListener("click", () => {
+            if (video.muted || video.volume === 0) {
+                video.volume = lastVolume;
+                video.muted = false;
+            } else {
+                lastVolume = video.volume;
+                video.muted = true;
+            }
+            updateVolume();
+        }, { signal });
+        volume.addEventListener("input", () => {
+            video.volume = Number(volume.value);
+            video.muted = video.volume === 0;
+            if (video.volume > 0) lastVolume = video.volume;
+            updateVolume();
+        }, { signal });
+        live.addEventListener("click", () => {
+            const seekable = video.seekable;
+            if (!seekable.length) {
+                reportError("A transmissão ainda não está pronta para sincronizar.");
+                return;
+            }
+            const start = seekable.start(seekable.length - 1);
+            const end = seekable.end(seekable.length - 1);
+            const sync = player.hls?.liveSyncPosition;
+            try {
+                video.currentTime = Math.max(start, Math.min(end, Number.isFinite(sync) ? sync : end));
+                startPlayback();
+            } catch {
+                reportError("Não foi possível sincronizar a transmissão.");
+            }
+        }, { signal });
+        fullscreen.button.addEventListener("click", () => {
+            try {
+                const action = document.fullscreenElement === wrapper
+                    ? document.exitFullscreen() : wrapper.requestFullscreen();
+                action.catch(() => reportError("Não foi possível alterar a tela cheia."));
+            } catch {
+                reportError("Não foi possível alterar a tela cheia.");
+            }
+        }, { signal });
+        document.addEventListener("fullscreenchange", () => {
+            const active = document.fullscreenElement === wrapper;
+            const label = active ? "Sair da tela cheia" : "Tela cheia";
+            fullscreen.button.setAttribute("aria-label", label);
+            fullscreen.button.title = label;
+            fullscreen.icon.className = `fa-solid ${active ? "fa-compress" : "fa-expand"}`;
+        }, { signal });
+        updatePlay();
+        updateVolume();
     }
 
     static youtubeMediaId(context) {

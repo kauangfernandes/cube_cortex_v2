@@ -332,6 +332,34 @@ function platformLabel(platform) {
     }[platform] || platform;
 }
 
+function updateTwitchStreamerInfo(context) {
+    const isTwitchLive = context?.platform?.toLowerCase() === "twitch" && context.is_live;
+    document.querySelector(".player-card").classList.toggle("is-twitch-live", Boolean(isTwitchLive));
+    const info = document.querySelector("#twitch-streamer-info");
+    info.hidden = !isTwitchLive;
+    if (!isTwitchLive) return;
+
+    const metadata = context.raw_metadata || {};
+    const name = context.channel_name || context.channel_handle || "Canal";
+    const title = metadata.description || context.title || name;
+    const category = context.category || context.game || context.game_name
+        || metadata.category || metadata.game || metadata.game_name
+        || (Array.isArray(metadata.categories) ? metadata.categories[0] : "");
+    document.querySelector("#twitch-streamer-name").textContent = name;
+    document.querySelector("#twitch-streamer-title").textContent = title;
+    const categoryElement = document.querySelector("#twitch-streamer-category");
+    categoryElement.textContent = typeof category === "string" ? category : "";
+    categoryElement.hidden = !categoryElement.textContent;
+    document.querySelector("#twitch-streamer-initial").textContent = name.trim().charAt(0).toUpperCase() || "?";
+    const avatar = document.querySelector("#twitch-streamer-avatar");
+    const avatarUrl = context.avatar_url || "";
+    if (avatar.getAttribute("src") !== avatarUrl) {
+        avatar.hidden = !avatarUrl;
+        if (avatarUrl) avatar.src = avatarUrl;
+        else avatar.removeAttribute("src");
+    }
+}
+
 function activateContent(context, channelId, chunks = []) {
     state.activeContext = context;
     state.activeChannelId = channelId;
@@ -342,6 +370,7 @@ function activateContent(context, channelId, chunks = []) {
     state.recentMessages = [];
     state.chatSpikes = [];
     state.liveWatchChatWarning = "";
+    updateTwitchStreamerInfo(context);
     document.querySelector("#player-title").textContent =
         context?.title || context?.channel_name || "Nenhum conteúdo selecionado";
     document.querySelector("#source-description").textContent = context
@@ -454,11 +483,13 @@ function applyStreamStatus(data, chatRevision) {
         || (focused && (!state.activeContext?.is_live || state.activeChannelId !== focused.channel_id))
     );
     if (focusChanged) activateContent(focused?.context || null, focused?.channel_id || null);
+    else if (!state.viewingExternal && focused) updateTwitchStreamerInfo(focused.context);
     renderStreamPlayers();
     renderStreamChips();
     updateChatStream();
     const visible = !state.viewingExternal ? focused : null;
     document.querySelector("#live-watch-badge").hidden = !visible?.active;
+    document.querySelector("#twitch-watch-badge").hidden = !visible?.active;
     const error = visible?.error || "";
     if (error && error !== liveWatchError) showToast(`Vigilância IA: ${error}`, "error");
     liveWatchError = error;
@@ -1609,6 +1640,9 @@ function initializeStudioForms() {
 }
 
 function initializePlayer() {
+    document.querySelector("#twitch-streamer-avatar").addEventListener("error", (event) => {
+        event.currentTarget.hidden = true;
+    });
     window.addEventListener("cube:player-error", (event) => {
         const key = event.detail?.channelKey;
         if (key ? state.viewingExternal || key !== state.focusedKey : !state.viewingExternal) return;
