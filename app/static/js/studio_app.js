@@ -5,7 +5,7 @@ import { editorRegistry } from "./editors/editor_registry.js";
 import { konvaAdapter } from "./editors/konva_adapter.js";
 import { openReelAdapter } from "./editors/openreel_adapter.js";
 import { gameplayPreEditor } from "./editors/gameplay_preeditor.js";
-import { ToastNotifier } from "./toast_notifier.js";
+import { ClipNotificationTracker, ToastNotifier } from "./toast_notifier.js";
 import { initializePublications, refreshPublications, sendClipToPublications } from "./publications_ui.js";
 import { renderTopClips } from "./top_clips.js";
 
@@ -42,7 +42,6 @@ let batchPollInFlight = false;
 let batchStartPending = false;
 let batchStatusRevision = 0;
 let openDetailClip = null;
-const knownClipIds = new Set();
 const clipCarousels = new Map();
 const closedChannelAccordions = new Set();
 const knownLiveStates = new Map();
@@ -107,13 +106,14 @@ function showToast(message, type = "success") {
     ToastNotifier.show({ message, type });
 }
 
-function notifyNewClips(clips) {
-    let count = 0;
-    for (const clip of clips) {
-        const id = String(clip.id);
-        if (knownClipIds.has(id)) continue;
-        knownClipIds.add(id);
-        count += 1;
+const clipNotifications = new ClipNotificationTracker({
+    loadExisting: () => fetchClips(),
+    storage: () => window.localStorage,
+    onError: (message, error) => {
+        console.error(message, error);
+        showToast(message, "error");
+    },
+    onNotify: (clip) => {
         ToastNotifier.show({
             title: "Novo corte capturado!",
             message: `${clip.title} (${clip.duration_seconds}s)`,
@@ -121,9 +121,8 @@ function notifyNewClips(clips) {
             thumbnailUrl: clip.thumbnail_url || clip.media?.cover_image || clip.channel_avatar || clip.channel?.avatar_url,
             onClick: () => openClipDetails(clip),
         });
-    }
-    return count;
-}
+    },
+});
 
 async function pollLiveAlerts() {
     if (liveAlertsInFlight) return;
@@ -474,6 +473,7 @@ function renderStreamChips() {
 function applyStreamStatus(data, chatRevision) {
     const previousKey = state.focusedKey;
     const previousChannels = state.activeStreams.map((stream) => stream.channel_id).join(",");
+    const previousClipIds = new Set(state.activeStreams.flatMap((stream) => stream.clips).map((clip) => String(clip.id)));
     const previousEdits = new Map(state.activeStreams.flatMap((stream) => stream.clips)
         .map((clip) => [String(clip.id), clip.media?.edited_video || ""]));
     state.activeStreams = data.active_streams;
@@ -503,7 +503,9 @@ function applyStreamStatus(data, chatRevision) {
         }
         renderLivePanels();
     }
-    const newClips = notifyNewClips(state.activeStreams.flatMap((stream) => stream.clips));
+    const streamClips = state.activeStreams.flatMap((stream) => stream.clips);
+    const newClips = streamClips.some((clip) => !previousClipIds.has(String(clip.id)));
+    clipNotifications.record(streamClips);
     const completedEdits = state.activeStreams.flatMap((stream) => stream.clips).some((clip) =>
         previousEdits.has(String(clip.id)) && previousEdits.get(String(clip.id)) !== (clip.media?.edited_video || ""));
     if (newClips || previousChannels !== state.activeStreams.map((stream) => stream.channel_id).join(",")) {
@@ -1595,7 +1597,7 @@ function initializeStudioForms() {
                     channel_id: state.activeChannelId,
                 }),
             });
-            notifyNewClips([clip]);
+            clipNotifications.record([clip], { created: true });
             await Promise.all([loadActiveClips(), loadClipLibrary("captured")]);
         } catch (error) {
             showToast(error.message, "error");
@@ -1767,6 +1769,7 @@ initializePublications({ requestJson, showToast, setView });
 initializeStudioForms();
 initializePlayer();
 initializeServiceState();
+void clipNotifications.initialize();
 updateLiveWatchPolling();
 void pollLiveAlerts();
 window.setInterval(() => void pollLiveAlerts(), 5_000);
