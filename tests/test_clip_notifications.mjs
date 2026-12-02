@@ -101,3 +101,29 @@ test("abas preservam e respeitam IDs vistos por outra aba", async () => {
     assert.deepEqual(f.notifications, [1, 2]);
     assert.deepEqual(f.stored(), ["1", "2"]);
 });
+
+test("ID de clipe excluído pode ser reutilizado por um novo clipe", async () => {
+    const f = fixture([1]);
+    const tracker = new ClipNotificationTracker(f.options);
+    await tracker.initialize();
+    tracker.forget([1]);
+    assert.deepEqual(f.stored(), []);
+    tracker.record([{ id: 1 }], { created: true });
+    assert.deepEqual(f.notifications, [1]);
+});
+
+test("sincronização atrasada não restaura ID de clipe removido", async () => {
+    const f = fixture();
+    let finish;
+    f.options.loadExisting = () => new Promise((resolve) => { finish = resolve; });
+    const tracker = new ClipNotificationTracker(f.options);
+    const loading = tracker.initialize();
+    tracker.record([{ id: 1 }]);
+    tracker.forget([1]);
+    finish([{ id: 1 }]);
+    await loading;
+    assert.deepEqual(f.notifications, []);
+    assert.deepEqual(f.stored(), []);
+    tracker.record([{ id: 1 }], { created: true });
+    assert.deepEqual(f.notifications, [1]);
+});

@@ -2,15 +2,17 @@
 
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
 import subprocess
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
+import uuid
 
 import requests
-from flask import Blueprint, Response, jsonify, request, url_for
+from flask import Blueprint, Response, current_app, jsonify, request, url_for
 
 from app.database import DatabaseManager
 from app.engines.live_engine import LiveEngine
@@ -263,17 +265,90 @@ def channel_live_alerts() -> tuple[Response, int]:
 
 @studio_bp.delete("/api/studio/channels/<int:channel_id>")
 def delete_channel(channel_id: int) -> tuple[Response, int]:
-    """Remove o canal preservando os clipes vinculados."""
+    """Remove o canal apenas após confirmação da exclusão dos clipes."""
+    backups: list[tuple[Path, Path]] = []
+    deleted_ids: list[int] = []
     try:
-        if _live_engine.has_channel(channel_id):
-            return _error("Feche a live antes de remover o canal pesquisado.", 409, "stream_active")
+        stream_active = _live_engine.has_channel(channel_id)
         with DatabaseManager() as connection:
-            cursor = connection.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
-            if cursor.rowcount == 0:
+            connection.execute("BEGIN IMMEDIATE")
+            channel = connection.execute(
+                "SELECT id, platform, channel_name, channel_handle, channel_url, avatar_url "
+                "FROM channels WHERE id = ?", (channel_id,),
+            ).fetchone()
+            if channel is None:
                 return _error("Canal não encontrado.", 404, "channel_not_found")
-        return jsonify({"ok": True}), 200
-    except sqlite3.Error as exc:
-        return _error(f"Não foi possível remover o canal: {exc}", 500, "database_error")
+            clips = connection.execute(
+                "SELECT id, file_path, edited_video_path, thumbnail_path FROM clips WHERE channel_id = ?",
+                (channel_id,),
+            ).fetchall()
+            if clips and request.args.get("delete_clips") != "true":
+                return jsonify({"status": "blocked", "reason": "has_clips",
+                                "clips_count": len(clips), "channel": dict(channel)}), 409
+            if stream_active:
+                return _error("Feche a live antes de remover o canal pesquisado.", 409, "stream_active")
+
+            columns = ("file_path", "edited_video_path", "thumbnail_path")
+            roots = tuple(path.resolve() for path in (CLIPS_RAW_DIR, CLIPS_EDITED_DIR, THUMBS_DIR))
+            paths: set[Path] = set()
+            for clip in clips:
+                for column in columns:
+                    if not clip[column]:
+                        continue
+                    source = Path(clip[column])
+                    resolved = source.resolve()
+                    if source.is_symlink() or not any(resolved != root and resolved.is_relative_to(root) for root in roots):
+                        raise ValueError(f"Caminho de clipe não autorizado: {source}")
+                    if resolved.exists() and not resolved.is_file():
+                        raise ValueError(f"Caminho de clipe não é um arquivo: {source}")
+                    if resolved.exists():
+                        paths.add(resolved)
+            for other in connection.execute(
+                "SELECT file_path, edited_video_path, thumbnail_path FROM clips "
+                "WHERE channel_id IS NULL OR channel_id != ?", (channel_id,),
+            ):
+                for column in columns:
+                    if other[column]:
+                        paths.discard(Path(other[column]).resolve())
+
+            # Hard links allow restoring every original if file or database deletion fails.
+            for path in sorted(paths):
+                backup = path.with_name(f".{path.name}.{uuid.uuid4().hex}.delete-backup")
+                os.link(path, backup)
+                backups.append((path, backup))
+            for path, _backup in backups:
+                path.unlink()
+            deleted_ids = [int(clip["id"]) for clip in clips]
+            connection.execute("DELETE FROM clips WHERE channel_id = ?", (channel_id,))
+            connection.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        failed_backups = []
+        for path, backup in reversed(backups):
+            try:
+                if path.exists():
+                    backup.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, path)
+            except OSError:
+                current_app.logger.exception("Falha ao restaurar arquivo de clipe: %s", backup)
+                failed_backups.append(str(backup))
+        current_app.logger.exception("Falha ao remover canal %s", channel_id)
+        recovery = f" Cópias para recuperação: {', '.join(failed_backups)}." if failed_backups else ""
+        return _error(f"Não foi possível remover o canal: {exc}.{recovery}", 500, "channel_delete_error")
+
+    cleanup_failures = []
+    for _path, backup in backups:
+        try:
+            backup.unlink()
+        except OSError:
+            current_app.logger.exception("Falha ao apagar cópia temporária de clipe: %s", backup)
+            cleanup_failures.append(str(backup))
+    result: dict[str, Any] = {"ok": True}
+    if deleted_ids:
+        result["deleted_clip_ids"] = deleted_ids
+    if cleanup_failures:
+        result["cleanup_warning"] = "Canal removido, mas não foi possível apagar as cópias: " + ", ".join(cleanup_failures)
+    return jsonify(result), 200
 
 
 @studio_bp.post("/api/studio/clip/manual")
@@ -425,9 +500,10 @@ def _integer(value: Any, field: str) -> int:
 def _list_channels(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = connection.execute(
         """
-        SELECT id, platform, channel_name, channel_handle, channel_url, avatar_url
-        FROM channels
-        ORDER BY last_checked_at DESC, id DESC
+        SELECT ch.id, ch.platform, ch.channel_name, ch.channel_handle, ch.channel_url, ch.avatar_url,
+               (SELECT COUNT(*) FROM clips AS c WHERE c.channel_id = ch.id) AS clips_count
+        FROM channels AS ch
+        ORDER BY ch.last_checked_at DESC, ch.id DESC
         """
     ).fetchall()
     return [dict(row) for row in rows]

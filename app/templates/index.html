@@ -621,6 +621,16 @@
         </section>
     </div>
     <div class="toast-region" id="toast-container" role="status" aria-live="polite"></div>
+    <dialog id="channel-delete-modal" class="channel-delete-modal" aria-labelledby="channel-delete-title" aria-describedby="channel-delete-description channel-delete-warning">
+        <h2 id="channel-delete-title">Remover canal?</h2>
+        <p id="channel-delete-description"></p>
+        <p id="channel-delete-warning" class="channel-delete-warning" role="status" hidden></p>
+        <p id="channel-delete-feedback" class="inline-feedback" role="status"></p>
+        <div class="channel-delete-actions">
+            <button type="button" class="secondary-button" id="channel-delete-cancel">Cancelar</button>
+            <button type="button" class="secondary-button danger-button channel-delete-confirm" id="channel-delete-confirm" disabled>Remover canal</button>
+        </div>
+    </dialog>
     <dialog id="clip-details-modal" class="clip-details-modal" aria-labelledby="clip-details-title">
         <div class="clip-details-header">
             <div>

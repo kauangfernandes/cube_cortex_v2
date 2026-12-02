@@ -351,6 +351,7 @@ class StudioChannelRouteTests(unittest.TestCase):
             "channel_handle": "canal",
             "channel_url": "https://www.twitch.tv/canal",
             "avatar_url": "https://example.test/new.jpg",
+            "clips_count": 0,
         }]
         self.assertEqual(second.json["data"]["channels"], expected)
         self.assertEqual(self.client.get("/api/studio/channels").json["data"]["channels"], expected)
@@ -442,7 +443,7 @@ class StudioChannelRouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LiveAlerts._check_channel({**twitch, "channel_url": "https://example.test/canal"})
 
-    def test_delete_preserves_clip_and_reports_missing_channel(self) -> None:
+    def test_delete_blocks_channel_with_clips_and_reports_missing_channel(self) -> None:
         with self.factory() as connection:
             channel_id = connection.execute(
                 "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Teste')"
@@ -452,14 +453,152 @@ class StudioChannelRouteTests(unittest.TestCase):
                 (channel_id,),
             )
         response = self.client.delete(f"/api/studio/channels/{channel_id}")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json, {"ok": True})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json["status"], "blocked")
+        self.assertEqual(response.json["reason"], "has_clips")
+        self.assertEqual(response.json["clips_count"], 1)
+        self.assertEqual(response.json["channel"]["channel_name"], "Teste")
         with self.factory() as connection:
             clip = connection.execute("SELECT title, channel_id FROM clips").fetchone()
             self.assertEqual(clip["title"], "Guardado")
-            self.assertIsNone(clip["channel_id"])
-        self.assertEqual(self.client.get("/api/studio/channels").json["data"]["channels"], [])
-        self.assertEqual(self.client.delete(f"/api/studio/channels/{channel_id}").status_code, 404)
+            self.assertEqual(clip["channel_id"], channel_id)
+        channels = self.client.get("/api/studio/channels").json["data"]["channels"]
+        self.assertEqual(channels[0]["clips_count"], 1)
+        self.assertEqual(self.client.delete("/api/studio/channels/99999").status_code, 404)
+
+    def test_confirmed_delete_removes_clips_files_and_channel(self) -> None:
+        root = Path(self.directory.name)
+        raw, edited, thumbs = (root / name for name in ("raw", "edited", "thumbs"))
+        for directory in (raw, edited, thumbs):
+            directory.mkdir()
+        original, video, cover = raw / "original.mp4", edited / "edited.mp4", thumbs / "cover.jpg"
+        for path in (original, video, cover):
+            path.write_bytes(b"fixture")
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Teste')"
+            ).lastrowid
+            clip_id = connection.execute(
+                "INSERT INTO clips (channel_id, source_type, file_path, edited_video_path, thumbnail_path) "
+                "VALUES (?, 'vod', ?, ?, ?)", (channel_id, str(original), str(video), str(cover)),
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO publications (clip_id, platform) VALUES (?, 'youtube')", (clip_id,),
+            )
+        with patch.object(studio_routes, "CLIPS_RAW_DIR", raw), \
+             patch.object(studio_routes, "CLIPS_EDITED_DIR", edited), \
+             patch.object(studio_routes, "THUMBS_DIR", thumbs):
+            response = self.client.delete(f"/api/studio/channels/{channel_id}?delete_clips=true")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["deleted_clip_ids"], [clip_id])
+        self.assertTrue(all(not path.exists() for path in (original, video, cover)))
+        with self.factory() as connection:
+            for table in ("clips", "channels", "publications"):
+                self.assertEqual(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+    def test_delete_preserves_shared_files_and_blocks_active_stream(self) -> None:
+        raw = Path(self.directory.name) / "raw"
+        raw.mkdir()
+        shared = raw / "shared.mp4"
+        shared.write_bytes(b"fixture")
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Teste')"
+            ).lastrowid
+            other = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Outro')"
+            ).lastrowid
+            for channel in (channel_id, other):
+                connection.execute(
+                    "INSERT INTO clips (channel_id, source_type, file_path) VALUES (?, 'vod', ?)",
+                    (channel, str(shared)),
+                )
+        with patch.object(studio_routes, "CLIPS_RAW_DIR", raw), \
+             patch.object(studio_routes._live_engine, "has_channel", return_value=True):
+            blocked = self.client.delete(f"/api/studio/channels/{channel_id}?delete_clips=true")
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(blocked.json["error"]["code"], "stream_active")
+        with patch.object(studio_routes, "CLIPS_RAW_DIR", raw), \
+             patch.object(studio_routes._live_engine, "has_channel", return_value=False):
+            response = self.client.delete(f"/api/studio/channels/{channel_id}?delete_clips=true")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(shared.read_bytes(), b"fixture")
+        with self.factory() as connection:
+            self.assertEqual(connection.execute("SELECT channel_id FROM clips").fetchone()[0], other)
+
+    def test_delete_restores_files_if_a_delete_fails(self) -> None:
+        raw = Path(self.directory.name) / "raw"
+        raw.mkdir()
+        first, second = raw / "a.mp4", raw / "b.mp4"
+        first.write_bytes(b"first")
+        second.write_bytes(b"second")
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Teste')"
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO clips (channel_id, source_type, file_path, edited_video_path) "
+                "VALUES (?, 'vod', ?, ?)", (channel_id, str(first), str(second)),
+            )
+        unlink = Path.unlink
+        def fail_second(path, *args, **kwargs):
+            if path == second:
+                raise PermissionError("arquivo em uso")
+            return unlink(path, *args, **kwargs)
+        with patch.object(studio_routes, "CLIPS_RAW_DIR", raw), patch.object(Path, "unlink", fail_second):
+            response = self.client.delete(f"/api/studio/channels/{channel_id}?delete_clips=true")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(first.read_bytes(), b"first")
+        self.assertEqual(second.read_bytes(), b"second")
+        self.assertEqual(sorted(path.name for path in raw.iterdir()), ["a.mp4", "b.mp4"])
+        with self.factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM clips").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM channels").fetchone()[0], 1)
+
+    def test_delete_rejects_external_file_and_removes_empty_channel(self) -> None:
+        outside = Path(self.directory.name) / "outside.mp4"
+        outside.write_bytes(b"fixture")
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Teste')"
+            ).lastrowid
+            empty_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Vazio')"
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO clips (channel_id, source_type, file_path) VALUES (?, 'vod', ?)",
+                (channel_id, str(outside)),
+            )
+        response = self.client.delete(f"/api/studio/channels/{channel_id}?delete_clips=true")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(outside.read_bytes(), b"fixture")
+        self.assertEqual(self.client.delete(f"/api/studio/channels/{empty_id}").json, {"ok": True})
+
+    def test_delete_restores_files_when_database_delete_fails(self) -> None:
+        raw = Path(self.directory.name) / "raw"
+        raw.mkdir()
+        video = raw / "clip.mp4"
+        video.write_bytes(b"fixture")
+        with self.factory() as connection:
+            channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name) VALUES ('youtube', 'Teste')"
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO clips (channel_id, source_type, file_path) VALUES (?, 'vod', ?)",
+                (channel_id, str(video)),
+            )
+            connection.execute(
+                "CREATE TRIGGER reject_channel_delete BEFORE DELETE ON channels "
+                "BEGIN SELECT RAISE(ABORT, 'delete failed'); END"
+            )
+        with patch.object(studio_routes, "CLIPS_RAW_DIR", raw):
+            response = self.client.delete(f"/api/studio/channels/{channel_id}?delete_clips=true")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(video.read_bytes(), b"fixture")
+        self.assertEqual([path.name for path in raw.iterdir()], ["clip.mp4"])
+        with self.factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM clips").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM channels").fetchone()[0], 1)
 
     def test_clip_library_returns_channel_metadata_and_unassigned_clips(self) -> None:
         with self.factory() as connection:

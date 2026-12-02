@@ -77,6 +77,7 @@ export class ClipNotificationTracker {
         this.initialSeen = new Set();
         this.processed = new Set();
         this.pending = [];
+        this.forgotten = new Set();
         this.initialized = false;
         this.loading = null;
         this.loadFailed = false;
@@ -108,8 +109,8 @@ export class ClipNotificationTracker {
         }
     }
 
-    persist() {
-        this.mergeStored();
+    persist(merge = true) {
+        if (merge) this.mergeStored();
         if (!this.storage) return;
         try {
             this.storage.setItem(SEEN_CLIPS_KEY, JSON.stringify([...this.seen]));
@@ -117,6 +118,23 @@ export class ClipNotificationTracker {
             this.storage = null;
             this.onError("Não foi possível salvar o histórico de notificações; ele não será persistido.", error);
         }
+    }
+
+    forget(ids) {
+        this.mergeStored();
+        for (const id of ids) {
+            const key = String(id);
+            this.seen.delete(key);
+            this.initialSeen.delete(key);
+            this.processed.delete(key);
+            if (!this.initialized) this.forgotten.add(key);
+        }
+        if (!this.initialized) {
+            for (const batch of this.pending) {
+                batch.clips = batch.clips.filter((clip) => !this.forgotten.has(String(clip.id)));
+            }
+        }
+        this.persist(false);
     }
 
     async initialize() {
@@ -134,7 +152,11 @@ export class ClipNotificationTracker {
                 }
                 return;
             }
-            existing.forEach((clip) => this.seen.add(String(clip.id)));
+            existing.forEach((clip) => {
+                const id = String(clip.id);
+                if (!this.forgotten.has(id)) this.seen.add(id);
+            });
+            this.forgotten.clear();
             this.persist();
             this.initialized = true;
             for (const batch of this.pending.splice(0)) this.process(batch.clips, batch.created);

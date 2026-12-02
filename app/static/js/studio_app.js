@@ -42,6 +42,8 @@ let batchPollInFlight = false;
 let batchStartPending = false;
 let batchStatusRevision = 0;
 let openDetailClip = null;
+let channelToRemove = null;
+let channelRemovalBusy = false;
 const clipCarousels = new Map();
 const closedChannelAccordions = new Set();
 const knownLiveStates = new Map();
@@ -630,39 +632,110 @@ function renderRecentChannels() {
         remove.textContent = "×";
         remove.addEventListener("click", (event) => {
             event.stopPropagation();
-            void removeRecentChannel(channel);
+            void confirmRecentChannelRemoval(channel);
         });
         chip.append(button, remove);
         container.append(chip);
     }
 }
 
-async function removeRecentChannel(channel) {
-    const index = state.recentChannels.findIndex((item) => item.id === channel.id);
-    if (index < 0 || pendingChannelDeletions.has(channel.id)) return;
+function setChannelRemovalCount(count) {
+    channelToRemove.clipsCount = count;
+    const warning = document.querySelector("#channel-delete-warning");
+    warning.hidden = count === 0;
+    warning.textContent = count
+        ? `Existem ${count} clipe(s) vinculado(s). Os clipes, seus arquivos locais e suas publicações associadas serão apagados permanentemente. Arquivos compartilhados com outros clipes serão preservados.`
+        : "";
+    document.querySelector("#channel-delete-confirm").textContent =
+        count ? "Apagar clipes e remover canal" : "Remover canal";
+}
+
+async function confirmRecentChannelRemoval(channel) {
+    const modal = document.querySelector("#channel-delete-modal");
+    if (modal.open || channelRemovalBusy || pendingChannelDeletions.has(channel.id)) return;
+    const selection = { channel, clipsCount: 0 };
+    channelToRemove = selection;
+    const name = channel.channel_name || channel.channel_handle || channel.channel_url || "Canal";
+    document.querySelector("#channel-delete-description").textContent =
+        `Tem certeza de que deseja remover o canal ${name}?`;
+    document.querySelector("#channel-delete-warning").hidden = true;
+    const feedback = document.querySelector("#channel-delete-feedback");
+    feedback.className = "inline-feedback";
+    feedback.textContent = "Consultando clipes vinculados…";
+    const confirm = document.querySelector("#channel-delete-confirm");
+    confirm.disabled = true;
+    modal.showModal();
+    document.querySelector("#channel-delete-cancel").focus();
+    try {
+        const data = await requestJson("/api/studio/channels");
+        if (channelToRemove !== selection || !modal.open) return;
+        const current = data.channels.find((item) => item.id === channel.id);
+        if (!current) throw new Error("Canal não encontrado.");
+        if (!Number.isInteger(current.clips_count) || current.clips_count < 0) {
+            throw new Error("Quantidade de clipes inválida.");
+        }
+        setChannelRemovalCount(current.clips_count);
+        feedback.textContent = "";
+        confirm.disabled = false;
+    } catch (error) {
+        if (channelToRemove !== selection || !modal.open) return;
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = error.message || "Não foi possível consultar os clipes vinculados.";
+    }
+}
+
+async function removeRecentChannel() {
+    const selection = channelToRemove;
+    if (!selection || channelRemovalBusy) return;
+    const { channel, clipsCount } = selection;
     const activeContext = state.activeContext;
+    const modal = document.querySelector("#channel-delete-modal");
+    const confirm = document.querySelector("#channel-delete-confirm");
+    const cancel = document.querySelector("#channel-delete-cancel");
+    const feedback = document.querySelector("#channel-delete-feedback");
+    channelRemovalBusy = true;
+    confirm.disabled = true;
+    cancel.disabled = true;
+    feedback.className = "inline-feedback";
+    feedback.textContent = "Removendo canal…";
     pendingChannelDeletions.add(channel.id);
     recentChannelsRevision += 1;
-    state.recentChannels.splice(index, 1);
-    renderRecentChannels();
     try {
-        const response = await fetch(`/api/studio/channels/${channel.id}`, { method: "DELETE" });
+        const suffix = clipsCount ? "?delete_clips=true" : "";
+        const response = await fetch(`/api/studio/channels/${channel.id}${suffix}`, { method: "DELETE" });
         const result = await response.json();
+        if (response.status === 409 && result.status === "blocked" && result.reason === "has_clips") {
+            setChannelRemovalCount(result.clips_count);
+            feedback.textContent = "A quantidade de clipes mudou. Confirme a exclusão permanente.";
+            return;
+        }
         if (!response.ok || result.ok !== true) {
             throw new Error(result.error?.message || "Não foi possível remover o canal.");
         }
+        state.recentChannels = state.recentChannels.filter((item) => item.id !== channel.id);
+        renderRecentChannels();
         if (state.activeChannelId === channel.id && state.activeContext === activeContext) {
             state.activeChannelId = null;
             document.querySelector("#create-clip-button").disabled = true;
         }
+        const deletedIds = new Set((result.deleted_clip_ids || []).map(String));
+        deletedIds.forEach((id) => selectedClipIds.delete(id));
+        clipNotifications.forget(deletedIds);
+        if (openDetailClip && deletedIds.has(String(openDetailClip.id))) closeClipDetails();
+        updateBatchControls();
+        modal.close();
+        await refreshClipViews();
+        if (deletedIds.size) await refreshPublications();
+        if (result.cleanup_warning) showToast(result.cleanup_warning, "error");
+        else showToast("Canal removido.");
     } catch (error) {
-        if (!state.recentChannels.some((item) => item.id === channel.id)) {
-            state.recentChannels.splice(Math.min(index, state.recentChannels.length), 0, channel);
-        }
-        renderRecentChannels();
-        showToast(error.message || "Não foi possível remover o canal.", "error");
+        feedback.className = "inline-feedback is-error";
+        feedback.textContent = error.message || "Não foi possível remover o canal.";
     } finally {
         pendingChannelDeletions.delete(channel.id);
+        channelRemovalBusy = false;
+        confirm.disabled = false;
+        cancel.disabled = false;
     }
 }
 
@@ -1731,6 +1804,12 @@ async function initializeRecentChannels() {
 
 initializeClipCarousels();
 initializeFeedAccordions();
+document.querySelector("#channel-delete-confirm").addEventListener("click", () => void removeRecentChannel());
+document.querySelector("#channel-delete-cancel").addEventListener("click", () => document.querySelector("#channel-delete-modal").close());
+document.querySelector("#channel-delete-modal").addEventListener("cancel", (event) => {
+    if (channelRemovalBusy) event.preventDefault();
+});
+document.querySelector("#channel-delete-modal").addEventListener("close", () => { channelToRemove = null; });
 document.querySelectorAll("[data-analyze-selected]").forEach((button) => {
     button.addEventListener("click", () => void startBatchAnalysis({
         clip_ids: [...selectedClipIds].map(Number),
