@@ -888,12 +888,19 @@ function createClipCard(clip, viewStatus) {
         : clip.status === "edited" ? "Editado" : "Capturado";
     const created = document.createElement("span");
     created.textContent = formatClipDate(clip.created_at);
-    const streamer = document.createElement("span");
-    streamer.className = "clip-streamer";
-    streamer.textContent = clip.channel_name || clip.channel_handle || "Sem canal / Avulso";
-    if (viewStatus === "captured") meta.append(streamer);
     meta.append(kind, status, created, createViralBadge(clip));
-    body.append(title, meta);
+    body.append(title);
+    if (viewStatus === "captured") {
+        const name = clip.channel_name || clip.channel_handle || "Sem canal / Avulso";
+        const creator = document.createElement("div");
+        creator.className = "clip-creator";
+        const streamer = document.createElement("span");
+        streamer.className = "clip-streamer";
+        streamer.textContent = name;
+        creator.append(createChannelAvatar(name, clip.channel_platform, clip.channel_avatar), streamer);
+        body.append(creator);
+    }
+    body.append(meta);
     const open = document.createElement("button");
     open.type = "button";
     open.className = "secondary-button clip-open-button";
@@ -1238,7 +1245,10 @@ function renderClipDetails(clip) {
 
 function updateClipCarouselControls(carousel) {
     const { container, clips } = carousel;
-    if (carousel.wrapper.dataset.clipsLayout === "grid" || carousel.wrapper.dataset.clipsLayout === "list") return;
+    if (carousel.wrapper.dataset.clipsLayout === "grid" || carousel.wrapper.dataset.clipsLayout === "list") {
+        carousel.viewport.classList.remove("has-previous", "has-next");
+        return;
+    }
     const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
     const card = container.querySelector(".clip-card");
     const step = card ? card.getBoundingClientRect().width + parseFloat(getComputedStyle(container).columnGap) : 0;
@@ -1399,7 +1409,6 @@ function renderCapturedChannelFilters(groups) {
                 state.clipChannelFilters.captured = state.clipChannelFilters.captured === key ? "" : key;
                 clipPreferences.channel = state.clipChannelFilters.captured;
                 saveClipPreferences(clipPreferences);
-                reopenCapturedAccordions();
                 void loadClipLibrary("captured");
             });
             chip.append(button);
@@ -1469,12 +1478,6 @@ function clearClipGroups(container) {
     container.replaceChildren();
 }
 
-function reopenCapturedAccordions() {
-    document.querySelectorAll("#captured-clips-groups .channel-clips-accordion").forEach((section) => {
-        section.open = true;
-    });
-}
-
 function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
     const groups = new Map();
     const ordered = [...clips].sort((a, b) => {
@@ -1510,14 +1513,29 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
 
     const container = document.querySelector(`#${status}-clips-groups`);
     const channelFilter = state.clipChannelFilters[status];
-    const visible = [...groups]
-        .filter(([key]) => !channelFilter || channelFilter === key)
-        .map(([key, items]) => [key, status === "captured" ? items.filter((clip) => matchesClipFilters(clip, clipPreferences)) : items])
-        .filter(([, items]) => items.length);
     if (status === "captured") {
-        visibleCapturedClips = visible.flatMap(([, items]) => items);
+        visibleCapturedClips = ordered.filter((clip) =>
+            (!channelFilter || String(clip.channel_id) === channelFilter) && matchesClipFilters(clip, clipPreferences));
+        let wrapper = container.querySelector(".clip-carousel");
+        if (!wrapper) {
+            wrapper = document.querySelector("#channel-clip-carousel-template").content.firstElementChild.cloneNode(true);
+            const grid = wrapper.querySelector(".clip-grid");
+            grid.id = "captured-clips-list";
+            grid.setAttribute("aria-label", "Clipes capturados");
+            wrapper.querySelectorAll(".carousel-button").forEach((button) => button.setAttribute("aria-controls", grid.id));
+            container.replaceChildren(wrapper);
+            registerClipCarousel(wrapper);
+        }
+        wrapper.dataset.clipsLayout = clipPreferences.mode;
+        wrapper.style.setProperty("--clip-rows", clipPreferences.rows);
+        wrapper.querySelector(".carousel-navigation").hidden = !["slides", "slide-grid"].includes(clipPreferences.mode);
+        renderClipList(wrapper.querySelector(".clip-grid"), visibleCapturedClips,
+            emptyMessage || "Nenhum clipe encontrado para os filtros atuais.", isError, status);
+        updateClipPreferenceControls();
         updateBatchControls();
+        return;
     }
+    const visible = [...groups].filter(([key]) => !channelFilter || channelFilter === key);
     const visibleKeys = new Set(visible.map(([key]) => key));
     container.querySelectorAll(".clip-channel-group").forEach((section) => {
         if (visibleKeys.has(section.dataset.channelKey)) return;
@@ -1530,7 +1548,7 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
         container.replaceChildren();
         const empty = document.createElement("p");
         empty.className = isError ? "inline-feedback is-error" : "empty-note";
-        empty.textContent = emptyMessage || (status === "captured" ? "Nenhum clipe encontrado para os filtros atuais." : "Ainda não há clipes editados.");
+        empty.textContent = emptyMessage || "Ainda não há clipes editados.";
         container.append(empty);
         return;
     }
@@ -1543,18 +1561,16 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
             section = document.createElement("details");
             section.className = "clip-channel-group channel-clips-accordion";
             section.dataset.channelKey = key;
-            section.open = status === "captured" || !closedChannelAccordions.has(key);
-            if (status !== "captured") {
-                section.addEventListener("toggle", () => {
-                    if (section.open) closedChannelAccordions.delete(key);
-                    else closedChannelAccordions.add(key);
-                    document.querySelectorAll("#active-clips-groups .channel-clips-accordion, #edited-clips-groups .channel-clips-accordion").forEach((other) => {
-                        if (other !== section && other.dataset.channelKey === key && other.open !== section.open) {
-                            other.open = section.open;
-                        }
-                    });
+            section.open = !closedChannelAccordions.has(key);
+            section.addEventListener("toggle", () => {
+                if (section.open) closedChannelAccordions.delete(key);
+                else closedChannelAccordions.add(key);
+                document.querySelectorAll("#active-clips-groups .channel-clips-accordion, #edited-clips-groups .channel-clips-accordion").forEach((other) => {
+                    if (other !== section && other.dataset.channelKey === key && other.open !== section.open) {
+                        other.open = section.open;
+                    }
                 });
-            }
+            });
             const heading = document.createElement("summary");
             heading.className = "clip-channel-heading";
             const wrapper = document.querySelector("#channel-clip-carousel-template").content.firstElementChild.cloneNode(true);
@@ -1579,18 +1595,8 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
             heading.dataset.renderKey = headingKey;
         }
         const grid = section.querySelector(".clip-grid");
-        if (status === "captured") {
-            const wrapper = grid.closest(".clip-carousel");
-            wrapper.dataset.clipsLayout = clipPreferences.mode;
-            wrapper.style.setProperty("--clip-rows", clipPreferences.rows);
-            wrapper.querySelector(".carousel-navigation").hidden = !["slides", "slide-grid"].includes(clipPreferences.mode);
-        }
         grid.setAttribute("aria-label", `Clipes de ${name}`);
         renderClipList(grid, items, "", false, status);
-    }
-    if (status === "captured") {
-        updateClipPreferenceControls();
-        updateBatchControls();
     }
 }
 
@@ -1857,7 +1863,6 @@ function initializeClipPreferences() {
             clipPreferences[key] = input.value;
             saveClipPreferences(clipPreferences);
             updateClipPreferenceControls();
-            reopenCapturedAccordions();
             void loadClipLibrary("captured");
         });
     }
@@ -2073,7 +2078,6 @@ function initializeStudioForms() {
                 clipPreferences.platform = clipPlatform;
                 clipPreferences.channel = state.clipChannelFilters.captured;
                 saveClipPreferences(clipPreferences);
-                reopenCapturedAccordions();
             }
             void loadClipLibrary(clipStatus, clipPlatform);
         });

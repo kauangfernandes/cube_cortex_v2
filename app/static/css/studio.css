@@ -2293,13 +2293,14 @@ h2 {
 }
 
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-card-title,
+#view-captured .clip-carousel[data-clips-layout="list"] .clip-creator,
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-card-meta {
     grid-column: 1;
 }
 
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-open-button,
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-delete-button {
-    grid-row: 1 / 3;
+    grid-row: 1 / 4;
     width: 36px;
     height: 36px;
     min-height: 36px;
@@ -2432,6 +2433,13 @@ h2 {
 .clip-channel-groups {
     display: grid;
     gap: 28px;
+}
+
+.clip-library-container {
+    min-width: 0;
+    padding: 0 12px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
 }
 
 .clip-channel-group {
@@ -2599,6 +2607,37 @@ h2 {
     margin: 0;
     color: #e7ecf4;
     font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.clip-creator {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+}
+
+.clip-creator .channel-avatar,
+.clip-creator .streamer-avatar {
+    width: 32px;
+    height: 32px;
+}
+
+.clip-creator .channel-avatar {
+    font-size: 13px;
+}
+
+.clip-creator .channel-platform-badge {
+    width: 16px;
+    height: 16px;
+    font-size: 8px;
+}
+
+.clip-streamer {
+    overflow: hidden;
+    color: #aab4c5;
+    font-size: 11px;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
