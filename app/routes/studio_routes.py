@@ -2,14 +2,12 @@
 
 from dataclasses import asdict
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
 import subprocess
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
-import uuid
 
 import requests
 from flask import Blueprint, Response, current_app, jsonify, request, url_for
@@ -21,6 +19,7 @@ from app.providers import MediaContext, ProviderRegistry
 from app.providers.base_provider import is_placeholder_avatar
 from app.providers.twitch_hls import TwitchHLSError, TwitchHLSOffline, TwitchHLSResolver, validate_twitch_hls_url
 from app.services.ai_manager import AIManager
+from app.services.clip_deletion import cleanup_clip_backups, restore_clip_files, stage_clip_files
 from app.services.live_alerts import LiveAlerts
 from app.routes.clips_routes import _clip_rows, _serialize_clip
 from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, THUMBS_DIR
@@ -288,61 +287,17 @@ def delete_channel(channel_id: int) -> tuple[Response, int]:
             if stream_active:
                 return _error("Feche a live antes de remover o canal pesquisado.", 409, "stream_active")
 
-            columns = ("file_path", "edited_video_path", "thumbnail_path")
-            roots = tuple(path.resolve() for path in (CLIPS_RAW_DIR, CLIPS_EDITED_DIR, THUMBS_DIR))
-            paths: set[Path] = set()
-            for clip in clips:
-                for column in columns:
-                    if not clip[column]:
-                        continue
-                    source = Path(clip[column])
-                    resolved = source.resolve()
-                    if source.is_symlink() or not any(resolved != root and resolved.is_relative_to(root) for root in roots):
-                        raise ValueError(f"Caminho de clipe não autorizado: {source}")
-                    if resolved.exists() and not resolved.is_file():
-                        raise ValueError(f"Caminho de clipe não é um arquivo: {source}")
-                    if resolved.exists():
-                        paths.add(resolved)
-            for other in connection.execute(
-                "SELECT file_path, edited_video_path, thumbnail_path FROM clips "
-                "WHERE channel_id IS NULL OR channel_id != ?", (channel_id,),
-            ):
-                for column in columns:
-                    if other[column]:
-                        paths.discard(Path(other[column]).resolve())
-
-            # Hard links allow restoring every original if file or database deletion fails.
-            for path in sorted(paths):
-                backup = path.with_name(f".{path.name}.{uuid.uuid4().hex}.delete-backup")
-                os.link(path, backup)
-                backups.append((path, backup))
-            for path, _backup in backups:
-                path.unlink()
+            stage_clip_files(connection, clips, (CLIPS_RAW_DIR, CLIPS_EDITED_DIR, THUMBS_DIR), backups)
             deleted_ids = [int(clip["id"]) for clip in clips]
             connection.execute("DELETE FROM clips WHERE channel_id = ?", (channel_id,))
             connection.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
     except (sqlite3.Error, OSError, ValueError) as exc:
-        failed_backups = []
-        for path, backup in reversed(backups):
-            try:
-                if path.exists():
-                    backup.unlink(missing_ok=True)
-                else:
-                    os.replace(backup, path)
-            except OSError:
-                current_app.logger.exception("Falha ao restaurar arquivo de clipe: %s", backup)
-                failed_backups.append(str(backup))
+        failed_backups = restore_clip_files(backups)
         current_app.logger.exception("Falha ao remover canal %s", channel_id)
         recovery = f" Cópias para recuperação: {', '.join(failed_backups)}." if failed_backups else ""
         return _error(f"Não foi possível remover o canal: {exc}.{recovery}", 500, "channel_delete_error")
 
-    cleanup_failures = []
-    for _path, backup in backups:
-        try:
-            backup.unlink()
-        except OSError:
-            current_app.logger.exception("Falha ao apagar cópia temporária de clipe: %s", backup)
-            cleanup_failures.append(str(backup))
+    cleanup_failures = cleanup_clip_backups(backups)
     result: dict[str, Any] = {"ok": True}
     if deleted_ids:
         result["deleted_clip_ids"] = deleted_ids

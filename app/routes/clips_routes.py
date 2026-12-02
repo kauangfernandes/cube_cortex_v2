@@ -17,6 +17,7 @@ from app.database import DatabaseManager
 from app.engines.video_engine import ClipNotFoundError, VideoEngine, VideoSourceError, normalize_crop
 from app.services.auto_editor import AutoEditBusyError, AutoEditorService
 from app.services.clip_analyzer import AnalysisBusyError, ClipAnalysisQueue
+from app.services.clip_deletion import cleanup_clip_backups, restore_clip_files, stage_clip_files
 from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, STORAGE_DIR, THUMBS_DIR
 
 clips_bp = Blueprint("clips", __name__)
@@ -156,6 +157,57 @@ def list_clips() -> tuple[Response, int]:
         return _error(f"Não foi possível consultar os clipes: {exc}", 500, "database_error")
     except (ValueError, TypeError) as exc:
         return _error(f"Metadados de clipe inválidos: {exc}", 500, "metadata_error")
+
+
+def _delete_clips(ids: list[int]) -> tuple[Response, int]:
+    backups: list[tuple[Path, Path]] = []
+    try:
+        with _clip_analysis_queue.reserve(), DatabaseManager() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            clips = []
+            for clip_id in ids:
+                clip = connection.execute(
+                    "SELECT id, file_path, edited_video_path, thumbnail_path FROM clips WHERE id = ?",
+                    (clip_id,),
+                ).fetchone()
+                if clip is None:
+                    return _error(f"Clipe #{clip_id} não encontrado.", 404, "clip_not_found")
+                if connection.execute(
+                    "SELECT 1 FROM publications WHERE clip_id = ? AND status = 'publishing' LIMIT 1",
+                    (clip_id,),
+                ).fetchone():
+                    return _error(f"Clipe #{clip_id} está sendo publicado.", 409, "publication_in_progress")
+                clips.append(clip)
+            stage_clip_files(connection, clips, (CLIPS_RAW_DIR, CLIPS_EDITED_DIR, THUMBS_DIR), backups)
+            connection.executemany("DELETE FROM clips WHERE id = ?", ((clip_id,) for clip_id in ids))
+    except AnalysisBusyError as exc:
+        return _error(str(exc), 409, "analysis_busy")
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        failed = restore_clip_files(backups)
+        current_app.logger.exception("Falha ao remover clipes")
+        recovery = f" Cópias para recuperação: {', '.join(failed)}." if failed else ""
+        return _error(f"Não foi possível remover os clipes: {exc}.{recovery}", 500, "clip_delete_error")
+    failed = cleanup_clip_backups(backups)
+    data = {"deleted_clip_ids": ids}
+    if failed:
+        data["cleanup_warning"] = "Clipes removidos, mas não foi possível apagar as cópias: " + ", ".join(failed)
+    return jsonify({"status": "ok", "data": data}), 200
+
+
+@clips_bp.delete("/api/clips/<int:clip_id>")
+def delete_clip(clip_id: int) -> tuple[Response, int]:
+    return _delete_clips([clip_id])
+
+
+@clips_bp.post("/api/clips/bulk-delete")
+def bulk_delete_clips() -> tuple[Response, int]:
+    payload = request.get_json(silent=True)
+    ids = payload.get("clip_ids") if isinstance(payload, dict) else None
+    if not isinstance(ids, list) or not ids or any(
+        isinstance(item, bool) or not isinstance(item, int) or item < 1 for item in ids
+    ):
+        return _error("clip_ids deve conter identificadores inteiros positivos.", 400, "invalid_request")
+    return _delete_clips(list(dict.fromkeys(ids)))
 
 
 @clips_bp.post("/api/clips/<int:clip_id>/analyze")

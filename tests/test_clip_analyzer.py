@@ -166,6 +166,69 @@ class ClipAnalyzerTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 self.assertEqual(self.client.post("/api/clips/analyze-batch", json=payload).status_code, 400)
 
+    def test_delete_clips_preserves_shared_files_and_removes_publications(self):
+        with self.factory() as connection:
+            connection.execute(
+                "INSERT INTO publications (clip_id, platform) VALUES (1, 'youtube')"
+            )
+        with patch.object(clips_routes, "CLIPS_RAW_DIR", self.raw):
+            response = self.client.post("/api/clips/bulk-delete", json={"clip_ids": [1, 2, 1]})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json["data"]["deleted_clip_ids"], [1, 2])
+            self.assertTrue(self.source.exists())
+            with self.factory() as connection:
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM publications").fetchone()[0], 0)
+            self.assertEqual(self.client.delete("/api/clips/3").status_code, 200)
+            self.assertFalse(self.source.exists())
+            self.assertEqual(self.client.delete("/api/clips/3").status_code, 404)
+
+    def test_delete_rejects_invalid_missing_and_unsafe_clips_without_changes(self):
+        self.assertEqual(self.client.post("/api/clips/bulk-delete", json={"clip_ids": [True]}).status_code, 400)
+        with patch.object(clips_routes, "CLIPS_RAW_DIR", self.raw):
+            self.assertEqual(self.client.post("/api/clips/bulk-delete", json={"clip_ids": [1, 999]}).status_code, 404)
+            with self.factory() as connection:
+                connection.execute("UPDATE clips SET file_path = ? WHERE id = 2", (str(self.root / "outside.mp4"),))
+            self.assertEqual(self.client.post("/api/clips/bulk-delete", json={"clip_ids": [1, 2]}).status_code, 500)
+        self.assertTrue(self.source.exists())
+        with self.factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM clips").fetchone()[0], 3)
+
+    def test_delete_refuses_while_analysis_is_running(self):
+        with self.queue.reserve():
+            response = self.client.delete("/api/clips/1")
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(self.source.exists())
+
+    def test_delete_refuses_publishing_clip(self):
+        with self.factory() as connection:
+            connection.execute(
+                "INSERT INTO publications (clip_id, platform, status) VALUES (1, 'youtube', 'publishing')"
+            )
+        response = self.client.delete("/api/clips/1")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json["error"]["code"], "publication_in_progress")
+        self.assertTrue(self.source.exists())
+
+    def test_delete_rolls_back_after_file_removal_failure(self):
+        second = self.raw / "z-second.mp4"
+        second.write_bytes(b"second")
+        with self.factory() as connection:
+            connection.execute("UPDATE clips SET file_path = ? WHERE id = 2", (str(second),))
+        unlink = Path.unlink
+
+        def fail_second(path, *args, **kwargs):
+            if path == second:
+                raise OSError("arquivo bloqueado")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(clips_routes, "CLIPS_RAW_DIR", self.raw), patch.object(Path, "unlink", fail_second):
+            response = self.client.post("/api/clips/bulk-delete", json={"clip_ids": [1, 2, 3]})
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(self.source.read_bytes(), b"fixture")
+        self.assertEqual(second.read_bytes(), b"second")
+        with self.factory() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM clips").fetchone()[0], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

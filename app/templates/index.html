@@ -369,6 +369,20 @@
                     </div>
                     <button class="secondary-button" data-refresh-clips="captured" type="button">Atualizar lista</button>
                 </div>
+                <div class="clips-view-controls" role="group" aria-label="Visualização de clipes">
+                    <button class="secondary-button" type="button" data-clips-mode="grid" aria-label="Grade" title="Grade"><i class="fa-solid fa-grip" aria-hidden="true"></i></button>
+                    <button class="secondary-button" type="button" data-clips-mode="slides" aria-label="Slides" title="Slides"><i class="fa-solid fa-film" aria-hidden="true"></i></button>
+                    <button class="secondary-button" type="button" data-clips-mode="slide-grid" aria-label="Slides em grade" title="Slides em grade"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i></button>
+                    <button class="secondary-button" type="button" data-clips-mode="list" aria-label="Lista" title="Lista"><i class="fa-solid fa-list" aria-hidden="true"></i></button>
+                    <label id="clips-rows-control" hidden>Linhas <select id="clips-rows" data-clips-rows><option>2</option><option>3</option><option>4</option></select></label>
+                    <button class="secondary-button" type="button" id="clips-filter-toggle" aria-expanded="false" aria-controls="clips-filters"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filtros</button>
+                </div>
+                <div class="clips-filters" id="clips-filters" hidden>
+                    <label>Pontuação mínima <select id="clips-score"><option value="">Todos</option><option value="6">6+</option><option value="7">7+</option><option value="8">8+</option><option value="9">9+</option></select></label>
+                    <label>Data <select id="clips-date"><option value="">Todos</option><option value="today">Hoje</option><option value="week">Últimos 7 dias</option><option value="specific">Data específica</option></select></label>
+                    <label id="clips-specific-date-control" hidden>Data específica <input id="clips-specific-date" type="date"></label>
+                    <label>Streamer <input id="clips-streamer" type="search" placeholder="Nome do streamer"></label>
+                </div>
                 <div class="clip-platform-filters" data-clip-filters="captured" role="group" aria-label="Filtrar clipes capturados por plataforma">
                     <button class="clip-platform-filter is-active" data-clip-status="captured" data-clip-platform="" type="button" aria-pressed="true">Todos</button>
                     <button class="clip-platform-filter" data-clip-status="captured" data-clip-platform="youtube" type="button" aria-pressed="false"><i class="fa-brands fa-youtube pf-youtube" aria-hidden="true"></i> YouTube</button>
@@ -381,7 +395,9 @@
                     <div class="channel-chips clip-channel-avatars" id="captured-channel-avatars" role="group" aria-label="Filtrar clipes capturados por canal" tabindex="0"></div>
                 </div>
                 <div class="clip-batch-actions">
-                    <button class="secondary-button" type="button" data-analyze-selected disabled>Analisar Selecionados (0)</button>
+                    <button class="secondary-button" type="button" id="clips-select-all">Selecionar Tudo</button>
+                    <button class="secondary-button" type="button" data-analyze-selected disabled><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> <span>Analisar (0)</span></button>
+                    <button class="secondary-button" type="button" id="clips-delete-selected" disabled><i class="fa-solid fa-trash" aria-hidden="true"></i> <span>Excluir (0)</span></button>
                     <button class="secondary-button" type="button" data-analyze-pending>Analisar Pendentes em Fila</button>
                     <div class="clip-batch-progress" data-batch-progress hidden role="status" aria-live="polite">
                         <span data-batch-label></span><progress max="1" value="0"></progress>
@@ -425,6 +441,19 @@
                     </div>
                 </div>
             </template>
+
+            <dialog class="channel-delete-modal" id="clip-delete-modal" aria-labelledby="clip-delete-title">
+                <form method="dialog">
+                    <h2 id="clip-delete-title">Excluir clipes?</h2>
+                    <p id="clip-delete-description"></p>
+                    <p>Os arquivos locais e publicações vinculadas serão removidos. Arquivos compartilhados serão preservados.</p>
+                    <p class="inline-feedback is-error" id="clip-delete-feedback" role="alert"></p>
+                    <div class="channel-delete-actions">
+                        <button class="secondary-button" type="button" id="clip-delete-cancel">Cancelar</button>
+                        <button class="danger-button" type="button" id="clip-delete-confirm">Excluir</button>
+                    </div>
+                </form>
+            </dialog>
 
             <section class="view-panel" id="view-connections" data-view="connections" hidden>
                 <div class="page-heading">

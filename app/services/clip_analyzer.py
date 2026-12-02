@@ -5,6 +5,7 @@ import logging
 import re
 import subprocess
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from app.database import DatabaseManager
@@ -126,16 +127,21 @@ class ClipAnalysisQueue:
                     "warnings": list(self._status["warnings"]),
                     "updated_ids": list(self._status["updated_ids"])}
 
-    def analyze_one(self, clip_id: int) -> dict:
+    @contextmanager
+    def reserve(self):
         with self._lock:
             if self._busy:
                 raise AnalysisBusyError("Já existe uma análise de clipes em andamento.")
             self._busy = True
         try:
-            return ClipAnalyzerService().analyze_and_enrich_clip(clip_id)
+            yield
         finally:
             with self._lock:
                 self._busy = False
+
+    def analyze_one(self, clip_id: int) -> dict:
+        with self.reserve():
+            return ClipAnalyzerService().analyze_and_enrich_clip(clip_id)
 
     def start(self, clip_ids: list[int]) -> dict:
         with self._lock:
