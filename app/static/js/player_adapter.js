@@ -1,4 +1,6 @@
 export class PlayerAdapter {
+    static hlsPlayers = new WeakMap();
+
     static get container() {
         const container = document.querySelector("#studio-player-container");
         if (!container) {
@@ -39,6 +41,15 @@ export class PlayerAdapter {
         }
 
         if (platform === "twitch") {
+            if (context.is_live) {
+                const channel = this.twitchChannel(context);
+                if (!channel) {
+                    this.appendPreview(context, sourceUrl, container);
+                    return;
+                }
+                this.mountTwitchLive(context, channel, container);
+                return;
+            }
             const mediaId = String(context.media_id || "").trim();
             const hostname = window.location.hostname;
             const isIp = hostname.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
@@ -128,10 +139,67 @@ export class PlayerAdapter {
     }
 
     static clear(container = this.container) {
+        const player = this.hlsPlayers.get(container);
+        if (player) {
+            this.hlsPlayers.delete(container);
+            player.controller.abort();
+            player.hls?.destroy();
+        }
         container.replaceChildren();
         if (container === this.container) {
             document.querySelector("#player-frame").classList.remove("has-video");
         }
+    }
+
+    static mountTwitchLive(context, channel, container) {
+        const video = document.createElement("video");
+        video.className = "player-media";
+        video.controls = true;
+        video.autoplay = true;
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "metadata";
+        video.setAttribute("muted", "");
+        video.setAttribute("aria-label", context.title || "Live da Twitch");
+        container.append(video);
+        this.showPlayer();
+
+        const player = { controller: new AbortController(), hls: null };
+        this.hlsPlayers.set(container, player);
+        const fail = (message) => {
+            if (this.hlsPlayers.get(container) !== player) return;
+            this.clear(container);
+            this.appendPreview(context, `https://www.twitch.tv/${encodeURIComponent(channel)}`, container, message);
+        };
+        video.addEventListener("error", () => fail("Não foi possível reproduzir a live da Twitch."));
+        void (async () => {
+            try {
+                const response = await fetch(`/api/studio/twitch-hls?channel=${encodeURIComponent(channel)}`, {
+                    signal: player.controller.signal,
+                });
+                const result = await response.json();
+                if (this.hlsPlayers.get(container) !== player) return;
+                if (!response.ok || result.status !== "ok" || !result.data?.playback_url) {
+                    fail(result.error?.message || "Não foi possível carregar a live da Twitch.");
+                    return;
+                }
+                if (window.Hls?.isSupported()) {
+                    const hls = new window.Hls();
+                    player.hls = hls;
+                    hls.on(window.Hls.Events.ERROR, (_event, data) => {
+                        if (data.fatal) fail("Não foi possível reproduzir a live da Twitch.");
+                    });
+                    hls.loadSource(result.data.playback_url);
+                    hls.attachMedia(video);
+                } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+                    video.src = result.data.playback_url;
+                } else {
+                    fail("Este navegador não suporta a reprodução HLS.");
+                }
+            } catch (error) {
+                if (error.name !== "AbortError") fail("Não foi possível carregar a live da Twitch.");
+            }
+        })();
     }
 
     static youtubeMediaId(context) {
@@ -224,7 +292,7 @@ export class PlayerAdapter {
         this.showPlayer();
     }
 
-    static appendPreview(context, sourceUrl, container = this.container) {
+    static appendPreview(context, sourceUrl, container = this.container, messageText = "") {
         const card = document.createElement("div");
         card.className = "player-preview-card";
         const thumbnail = this.thumbnail(context);
@@ -240,7 +308,7 @@ export class PlayerAdapter {
         const title = document.createElement("strong");
         title.textContent = context.title || "Prévia da transmissão";
         const message = document.createElement("span");
-        message.textContent = "A plataforma não permite reprodução incorporada. Abra o conteúdo original.";
+        message.textContent = messageText || "A plataforma não permite reprodução incorporada. Abra o conteúdo original.";
         content.append(title, message);
 
         const originalUrl = String(

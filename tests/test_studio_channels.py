@@ -4,13 +4,14 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from flask import Flask
 
 from app.database import DatabaseManager, init_db
 from app.providers import InstagramProvider, KickProvider, TikTokProvider, TwitchProvider, YouTubeProvider
 from app.providers.base_provider import MediaContext, channel_avatar_url, enrich_channel_avatar
+from app.providers.twitch_hls import TwitchHLSError, TwitchHLSResolver
 from app.routes import clips_routes, studio_routes
 from app.services.live_alerts import LiveAlerts
 
@@ -192,6 +193,90 @@ class StudioChannelRouteTests(unittest.TestCase):
         app.register_blueprint(studio_routes.studio_bp)
         app.register_blueprint(clips_routes.clips_bp)
         self.client = app.test_client()
+
+    def test_twitch_hls_resolves_and_caches_live_stream(self) -> None:
+        resolver = TwitchHLSResolver()
+        info = {
+            "is_live": True,
+            "url": "https://sae.playlist.ttvnw.net/live.m3u8?token=test",
+            "protocol": "m3u8_native",
+            "http_headers": {"User-Agent": "test-agent", "Cookie": "secret"},
+        }
+        with patch.object(studio_routes, "_twitch_hls", resolver), \
+             patch("app.providers.twitch_hls.YoutubeDL") as ydl, \
+             patch("app.providers.twitch_hls.time.monotonic", return_value=100) as clock:
+            ydl.return_value.__enter__.return_value.extract_info.return_value = info
+            first = self.client.get("/api/studio/twitch-hls?channel=Canal")
+            second = self.client.get("/api/studio/twitch-hls?channel=canal")
+            clock.return_value = 161
+            third = self.client.get("/api/studio/twitch-hls?channel=canal")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        data = first.json["data"]
+        self.assertEqual(data["url"], info["url"])
+        self.assertEqual(data["headers"], {"User-Agent": "test-agent"})
+        self.assertTrue(data["playback_url"].startswith("/api/studio/twitch-hls/resource/"))
+        self.assertEqual(data["playback_url"], second.json["data"]["playback_url"])
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(ydl.return_value.__enter__.return_value.extract_info.call_count, 2)
+        ydl.return_value.__enter__.return_value.extract_info.assert_called_with(
+            "https://www.twitch.tv/canal", download=False)
+
+    def test_twitch_hls_offline_and_invalid_channel_are_explicit_errors(self) -> None:
+        from yt_dlp.utils import DownloadError, UserNotLive
+
+        resolver = TwitchHLSResolver()
+        with patch.object(studio_routes, "_twitch_hls", resolver), \
+             patch("app.providers.twitch_hls.YoutubeDL") as ydl:
+            offline_error = UserNotLive(video_id="canal")
+            ydl.return_value.__enter__.return_value.extract_info.side_effect = DownloadError(
+                "offline", (UserNotLive, offline_error, None))
+            offline = self.client.get("/api/studio/twitch-hls?channel=canal")
+            invalid = self.client.get("/api/studio/twitch-hls?channel=..%2Foutro")
+        self.assertEqual(offline.status_code, 404)
+        self.assertEqual(offline.json["error"]["code"], "twitch_offline")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.json["error"]["code"], "invalid_channel")
+
+    def test_twitch_hls_proxy_rewrites_playlist_and_forwards_range(self) -> None:
+        resolver = TwitchHLSResolver()
+        token = resolver.register("https://cdn.ttvnw.net/live/index.m3u8", {"User-Agent": "agent"})
+        manifest = MagicMock(status_code=200, is_redirect=False, headers={"Content-Type": "application/vnd.apple.mpegurl"})
+        manifest.iter_content.return_value = iter([
+            b'#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n#EXTINF:5,\nseg.ts\n'
+        ])
+        segment = MagicMock(status_code=206, is_redirect=False, headers={
+            "Content-Type": "video/mp2t", "Content-Range": "bytes 0-3/8", "Content-Length": "4",
+        })
+        segment.iter_content.return_value = iter([b"data"])
+        with patch.object(studio_routes, "_twitch_hls", resolver), \
+             patch("app.routes.studio_routes.requests.get", side_effect=[manifest, segment]) as get:
+            response = self.client.get(f"/api/studio/twitch-hls/resource/{token}")
+            self.assertEqual(response.status_code, 200)
+            lines = response.get_data(as_text=True).splitlines()
+            self.assertIn('URI="/api/studio/twitch-hls/resource/', lines[1])
+            self.assertTrue(lines[3].startswith("/api/studio/twitch-hls/resource/"))
+            media = self.client.get(lines[3], headers={"Range": "bytes=0-3", "Origin": "https://example.test"})
+            self.assertEqual(media.status_code, 206)
+            self.assertEqual(media.data, b"data")
+            self.assertEqual(media.headers["Content-Range"], "bytes 0-3/8")
+            self.assertEqual(get.call_args.args[0], "https://cdn.ttvnw.net/live/seg.ts")
+            self.assertEqual(get.call_args.kwargs["headers"]["Range"], "bytes=0-3")
+            self.assertNotIn("Origin", get.call_args.kwargs["headers"])
+            segment.close.assert_called_once()
+
+    def test_twitch_hls_proxy_rejects_external_resources_and_redirects(self) -> None:
+        resolver = TwitchHLSResolver()
+        token = resolver.register("https://cdn.ttvnw.net/index.m3u8", {})
+        redirect = MagicMock(status_code=302, is_redirect=True, headers={"Location": "http://127.0.0.1/private"})
+        with patch.object(studio_routes, "_twitch_hls", resolver), \
+             patch("app.routes.studio_routes.requests.get", return_value=redirect) as get:
+            response = self.client.get(f"/api/studio/twitch-hls/resource/{token}")
+        self.assertEqual(response.status_code, 502)
+        get.assert_called_once()
+        redirect.close.assert_called_once()
+        with self.assertRaises(TwitchHLSError):
+            resolver.register("https://example.com/stream.m3u8", {})
 
     def test_gameplay_layout_is_persisted_and_returned_in_clip_metadata(self) -> None:
         with self.factory() as connection:

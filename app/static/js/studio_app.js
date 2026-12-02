@@ -372,7 +372,10 @@ function renderStreamPlayers() {
     const root = document.querySelector("#studio-player-container");
     const keys = new Set(state.activeStreams.map((stream) => stream.channel_key));
     for (const slot of root.querySelectorAll(".player-slot[data-channel-key]")) {
-        if (!keys.has(slot.dataset.channelKey)) slot.remove();
+        if (!keys.has(slot.dataset.channelKey)) {
+            PlayerAdapter.clear(slot);
+            slot.remove();
+        }
     }
     for (const stream of state.activeStreams) {
         let slot = document.getElementById(`player-slot-${stream.channel_key}`);

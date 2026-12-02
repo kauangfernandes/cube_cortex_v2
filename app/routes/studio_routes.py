@@ -3,18 +3,21 @@
 from dataclasses import asdict
 import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
-from flask import Blueprint, Response, jsonify, request
+import requests
+from flask import Blueprint, Response, jsonify, request, url_for
 
 from app.database import DatabaseManager
 from app.engines.live_engine import LiveEngine
 from app.engines.video_engine import VideoEngine
 from app.providers import MediaContext, ProviderRegistry
 from app.providers.base_provider import is_placeholder_avatar
+from app.providers.twitch_hls import TwitchHLSError, TwitchHLSOffline, TwitchHLSResolver, validate_twitch_hls_url
 from app.services.ai_manager import AIManager
 from app.services.live_alerts import LiveAlerts
 from app.routes.clips_routes import _clip_rows, _serialize_clip
@@ -26,6 +29,7 @@ _live_engine = LiveEngine()
 _video_engine = VideoEngine()
 _ai_manager = AIManager()
 _live_alerts = LiveAlerts()
+_twitch_hls = TwitchHLSResolver()
 
 
 @studio_bp.get("/api/studio/live-watch/status")
@@ -92,6 +96,109 @@ def live_watch_chat_stream() -> Response | tuple[Response, int]:
 def _error(message: str, status_code: int, code: str) -> tuple[Response, int]:
     """Monta o formato comum de erro das rotas do estúdio."""
     return jsonify({"status": "error", "error": {"code": code, "message": message}}), status_code
+
+
+@studio_bp.get("/api/studio/twitch-hls")
+def twitch_hls() -> tuple[Response, int]:
+    try:
+        data = _twitch_hls.resolve(request.args.get("channel", ""))
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_channel")
+    except TwitchHLSOffline as exc:
+        return _error(str(exc), 404, "twitch_offline")
+    except TwitchHLSError as exc:
+        return _error(str(exc), 502, "twitch_hls_error")
+    response = jsonify({
+        "status": "ok",
+        "data": {
+            "url": data["url"],
+            "headers": data["headers"],
+            "playback_url": url_for("studio.twitch_hls_resource", token=data["token"]),
+        },
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response, 200
+
+
+@studio_bp.get("/api/studio/twitch-hls/resource/<token>")
+def twitch_hls_resource(token: str) -> Response | tuple[Response, int]:
+    try:
+        url, headers = _twitch_hls.resource(token)
+    except KeyError:
+        return _error("Recurso HLS expirado; carregue a transmissão novamente.", 404, "twitch_hls_expired")
+    byte_range = request.headers.get("Range")
+    if byte_range and not re.fullmatch(r"bytes=\d*-\d*", byte_range):
+        return _error("Intervalo HLS inválido.", 400, "invalid_range")
+    headers["Accept-Encoding"] = "identity"
+    if byte_range:
+        headers["Range"] = byte_range
+    try:
+        for _ in range(4):
+            validate_twitch_hls_url(url)
+            upstream = requests.get(url, headers=headers, timeout=(10, 20), stream=True, allow_redirects=False)
+            if upstream.is_redirect:
+                location = upstream.headers.get("Location")
+                upstream.close()
+                if not location:
+                    raise TwitchHLSError("Redirecionamento HLS inválido.")
+                url = urljoin(url, location)
+                continue
+            break
+        else:
+            raise TwitchHLSError("Redirecionamentos HLS excessivos.")
+        if upstream.status_code not in (200, 206):
+            upstream.close()
+            raise TwitchHLSError(f"A Twitch recusou o recurso HLS ({upstream.status_code}).")
+
+        content_type = upstream.headers.get("Content-Type", "").split(";", 1)[0].lower()
+        if content_type in ("application/vnd.apple.mpegurl", "application/x-mpegurl") \
+                or urlparse(url).path.lower().endswith(".m3u8"):
+            try:
+                chunks = []
+                size = 0
+                for chunk in upstream.iter_content(64 * 1024):
+                    size += len(chunk)
+                    if size > 2 * 1024 * 1024:
+                        raise TwitchHLSError("Playlist HLS excede o tamanho permitido.")
+                    chunks.append(chunk)
+                playlist = b"".join(chunks).decode("utf-8-sig")
+            finally:
+                upstream.close()
+            if not playlist.lstrip().startswith("#EXTM3U"):
+                raise TwitchHLSError("A Twitch retornou uma playlist HLS inválida.")
+
+            def local_url(value: str) -> str:
+                resource_url = urljoin(url, value)
+                resource_headers = {key: value for key, value in headers.items()
+                                    if key.lower() not in ("range", "accept-encoding")}
+                return url_for("studio.twitch_hls_resource", token=_twitch_hls.register(resource_url, resource_headers))
+
+            lines = []
+            for line in playlist.splitlines():
+                if line.startswith("#"):
+                    line = re.sub(r'(?<![A-Z0-9-])URI="([^"]+)"',
+                                  lambda match: f'URI="{local_url(match.group(1))}"', line)
+                elif line.strip():
+                    line = local_url(line.strip())
+                lines.append(line)
+            return Response("\n".join(lines) + "\n", mimetype="application/vnd.apple.mpegurl",
+                            headers={"Cache-Control": "no-store"})
+
+        def stream():
+            try:
+                yield from upstream.iter_content(64 * 1024)
+            finally:
+                upstream.close()
+
+        response_headers = {"Cache-Control": "no-store"}
+        for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+            if name in upstream.headers:
+                response_headers[name] = upstream.headers[name]
+        response = Response(stream(), status=upstream.status_code, headers=response_headers)
+        response.call_on_close(upstream.close)
+        return response
+    except (requests.RequestException, UnicodeDecodeError, TwitchHLSError):
+        return _error("Não foi possível carregar o recurso HLS da Twitch.", 502, "twitch_hls_error")
 
 
 @studio_bp.post("/api/studio/search")
