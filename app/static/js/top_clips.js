@@ -5,7 +5,7 @@ function clipScore(clip) {
     return score > 0 || String(clip.ai_summary || "").trim() ? score : null;
 }
 
-export function selectTopClips(clips) {
+export function selectTopClips(clips, page = 0) {
     return [...clips].sort((a, b) => {
         const aScore = clipScore(a);
         const bScore = clipScore(b);
@@ -15,12 +15,12 @@ export function selectTopClips(clips) {
         const left = a.created_at || "";
         const right = b.created_at || "";
         return (left < right ? 1 : left > right ? -1 : 0) || Number(b.id) - Number(a.id);
-    }).slice(0, 4);
+    }).slice(page * 4, page * 4 + 4);
 }
 
-export function renderTopClips(container, count, clips, onOpen, formatTime, error = "") {
-    const top = selectTopClips(clips);
-    const key = JSON.stringify([top, error]);
+export function renderTopClips(container, count, clips, onOpen, formatTime, error = "", page = 0) {
+    const top = selectTopClips(clips, page);
+    const key = JSON.stringify([top, error, page, clips.length]);
     if (container.dataset.renderKey === key) return;
     container.dataset.renderKey = key;
     count.textContent = `Top ${top.length}`;
@@ -72,5 +72,19 @@ export function renderTopClips(container, count, clips, onOpen, formatTime, erro
         button.append(thumbnail, title);
         button.addEventListener("click", () => onOpen(clip));
         container.append(button);
+    }
+    if (clips.length > 4) {
+        for (let i = top.length; i < 4; i += 1) {
+            const spacer = document.createElement("span");
+            spacer.className = "top-clip top-clip-spacer";
+            spacer.setAttribute("aria-hidden", "true");
+            const thumbnail = document.createElement("span");
+            thumbnail.className = "top-clip-thumbnail";
+            const title = document.createElement("span");
+            title.className = "top-clip-title";
+            title.textContent = " ";
+            spacer.append(thumbnail, title);
+            container.append(spacer);
+        }
     }
 }

@@ -12,11 +12,42 @@ test("ordena as melhores notas e completa com clipes recentes sem nota", () => {
         { id: 6, viral_score: 11, created_at: "2026-01-07" },
     ];
     assert.deepEqual(selectTopClips(clips).map((clip) => clip.id), [3, 5, 2, 6]);
+    assert.deepEqual(selectTopClips(clips, 1).map((clip) => clip.id), [4, 1]);
     assert.deepEqual(clips.map((clip) => clip.id), [1, 2, 3, 4, 5, 6]);
     assert.deepEqual(selectTopClips([
         { id: 7, viral_score: 0, ai_summary: "Analisado", created_at: "2026-01-01" },
         { id: 8, viral_score: 0, created_at: "2026-01-02" },
     ]).map((clip) => clip.id), [7, 8]);
+});
+
+test("páginas posteriores preservam quatro posições e abrem o clipe correto", (t) => {
+    class Element extends EventTarget {
+        constructor(tag) {
+            super();
+            this.tagName = tag;
+            this.children = [];
+            this.dataset = {};
+            this.attributes = {};
+        }
+        append(...children) { this.children.push(...children); }
+        replaceChildren(...children) { this.children = children; }
+        setAttribute(name, value) { this.attributes[name] = value; }
+    }
+    globalThis.document = { createElement: (tag) => new Element(tag) };
+    t.after(() => delete globalThis.document);
+    const container = new Element("div");
+    const count = new Element("span");
+    const clips = Array.from({ length: 5 }, (_, i) => ({
+        id: i + 1, title: `Clipe ${i + 1}`, viral_score: i + 1, duration_seconds: 10,
+    }));
+    let opened = null;
+    renderTopClips(container, count, clips, (clip) => { opened = clip; }, String, "", 1);
+    assert.equal(count.textContent, "Top 1");
+    assert.equal(container.children.length, 4);
+    assert.equal(container.children[0].children[1].textContent, "Clipe 1");
+    assert.equal(container.children[1].attributes["aria-hidden"], "true");
+    container.children[0].dispatchEvent(new Event("click"));
+    assert.equal(opened.id, 1);
 });
 
 test("renderiza pontuação, fallback, clique e atualizações dos clipes", (t) => {

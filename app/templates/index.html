@@ -338,7 +338,14 @@
                         <section class="surface-card top-clips-card" aria-labelledby="top-clips-heading">
                             <div class="top-clips-heading">
                                 <h2 id="top-clips-heading">TOP CLIPES • MELHOR AVALIAÇÃO</h2>
-                                <span class="top-clips-count" id="top-clips-count">Top 0</span>
+                                <div class="top-clips-navigation">
+                                    <span class="top-clips-count" id="top-clips-count">Top 0</span>
+                                    <div class="top-clips-pages" id="top-clips-pages" hidden>
+                                        <button type="button" id="top-clips-previous" aria-label="Página anterior dos melhores clipes" aria-controls="top-clips-grid"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+                                        <span id="top-clips-page" role="status" aria-live="polite"></span>
+                                        <button type="button" id="top-clips-next" aria-label="Próxima página dos melhores clipes" aria-controls="top-clips-grid"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                                    </div>
+                                </div>
                             </div>
                             <div class="top-clips-grid" id="top-clips-grid">
                                 <p class="empty-note">Os clipes desta sessão aparecerão aqui.</p>
@@ -426,10 +433,12 @@
 
             <template id="channel-clip-carousel-template">
                 <div class="clip-carousel" data-clip-carousel>
-                    <button class="carousel-button carousel-previous" type="button" aria-label="Anterior" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path></svg></button>
-                    <div class="clip-grid" tabindex="0"></div>
-                    <button class="carousel-button carousel-next" type="button" aria-label="Próximo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path></svg></button>
-                    <p class="carousel-page" aria-live="polite" hidden></p>
+                    <div class="clip-carousel-viewport"><div class="clip-grid" tabindex="0"></div></div>
+                    <div class="carousel-navigation">
+                        <button class="carousel-button carousel-previous" type="button" aria-label="Clipes anteriores" disabled><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+                        <div class="carousel-page" aria-label="Páginas de clipes" hidden></div>
+                        <button class="carousel-button carousel-next" type="button" aria-label="Próximos clipes" disabled><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                    </div>
                 </div>
             </template>
 
