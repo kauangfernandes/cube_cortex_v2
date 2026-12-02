@@ -33,10 +33,10 @@
             </a>
 
             <nav class="desktop-nav" aria-label="Navegação principal">
-                <button class="nav-tab is-active" data-view-target="studio" type="button">Estúdio</button>
-                <button class="nav-tab" data-view-target="captured" type="button">Clips</button>
-                <button class="nav-tab" data-view-target="edited" type="button">Editor</button>
-                <button class="nav-tab" data-view-target="connections" type="button">Publicações</button>
+                <button class="nav-tab is-active" data-view-target="studio" type="button"><i class="fa-solid fa-tower-broadcast" aria-hidden="true"></i> Estúdio</button>
+                <button class="nav-tab" data-view-target="captured" type="button"><i class="fa-solid fa-scissors" aria-hidden="true"></i> Clips</button>
+                <button class="nav-tab" data-view-target="edited" type="button"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Editor</button>
+                <button class="nav-tab" data-view-target="connections" type="button"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Publicações</button>
             </nav>
 
             <div class="topbar-actions">
@@ -102,10 +102,10 @@
         </div>
 
         <nav class="mobile-drawer" id="mobile-drawer" aria-label="Navegação móvel" hidden>
-            <button class="drawer-link is-active" data-view-target="studio" type="button">Estúdio</button>
-            <button class="drawer-link" data-view-target="captured" type="button">Clips</button>
-            <button class="drawer-link" data-view-target="edited" type="button">Editor</button>
-            <button class="drawer-link" data-view-target="connections" type="button">Publicações</button>
+            <button class="drawer-link is-active" data-view-target="studio" type="button"><i class="fa-solid fa-tower-broadcast" aria-hidden="true"></i> Estúdio</button>
+            <button class="drawer-link" data-view-target="captured" type="button"><i class="fa-solid fa-scissors" aria-hidden="true"></i> Clips</button>
+            <button class="drawer-link" data-view-target="edited" type="button"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Editor</button>
+            <button class="drawer-link" data-view-target="connections" type="button"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Publicações</button>
         </nav>
 
         <main class="main-content">
@@ -409,13 +409,27 @@
             <section class="view-panel" id="view-edited" data-view="edited" hidden>
                 <div class="page-heading">
                     <div>
-                        <p class="eyebrow">BIBLIOTECA / FINALIZADO</p>
-                        <h1>Clipes <span>Editados</span></h1>
-                        <p class="page-subtitle">Vídeos e thumbnails finalizados no estúdio local.</p>
+                        <p class="eyebrow">BIBLIOTECA / EDIÇÃO</p>
+                        <h1>Editor de <span>Clipes</span></h1>
+                        <p class="page-subtitle">Selecione um clipe para editar seu vídeo.</p>
                     </div>
                     <button class="secondary-button" data-refresh-clips="edited" type="button">Atualizar lista</button>
                 </div>
-                <div class="clip-platform-filters" data-clip-filters="edited" role="group" aria-label="Filtrar clipes editados por plataforma">
+                <div class="clips-view-controls" role="group" aria-label="Visualização de clipes no Editor">
+                    <button class="secondary-button" type="button" data-clips-mode="grid" aria-label="Grade" title="Grade"><i class="fa-solid fa-grip" aria-hidden="true"></i></button>
+                    <button class="secondary-button" type="button" data-clips-mode="slides" aria-label="Slides" title="Slides"><i class="fa-solid fa-film" aria-hidden="true"></i></button>
+                    <button class="secondary-button" type="button" data-clips-mode="slide-grid" aria-label="Slides em grade" title="Slides em grade"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i></button>
+                    <button class="secondary-button" type="button" data-clips-mode="list" aria-label="Lista" title="Lista"><i class="fa-solid fa-list" aria-hidden="true"></i></button>
+                    <label data-clips-rows-control hidden>Linhas <select data-clips-rows><option>2</option><option>3</option><option>4</option></select></label>
+                    <button class="secondary-button" type="button" data-filter-toggle="editor-filters" aria-expanded="false" aria-controls="editor-filters"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filtros</button>
+                </div>
+                <div class="clips-filters" id="editor-filters" hidden>
+                    <label>Pontuação mínima <select data-clip-preference="score"><option value="">Todos</option><option value="6">6+</option><option value="7">7+</option><option value="8">8+</option><option value="9">9+</option></select></label>
+                    <label>Data <select data-clip-preference="date"><option value="">Todos</option><option value="today">Hoje</option><option value="week">Últimos 7 dias</option><option value="specific">Data específica</option></select></label>
+                    <label data-specific-date-control hidden>Data específica <input data-clip-preference="specificDate" type="date"></label>
+                    <label>Streamer <input data-clip-preference="streamer" type="search" placeholder="Nome do streamer"></label>
+                </div>
+                <div class="clip-platform-filters" data-clip-filters="edited" role="group" aria-label="Filtrar clipes do Editor por plataforma">
                     <button class="clip-platform-filter is-active" data-clip-status="edited" data-clip-platform="" type="button" aria-pressed="true">Todos</button>
                     <button class="clip-platform-filter" data-clip-status="edited" data-clip-platform="youtube" type="button" aria-pressed="false"><i class="fa-brands fa-youtube pf-youtube" aria-hidden="true"></i> YouTube</button>
                     <button class="clip-platform-filter" data-clip-status="edited" data-clip-platform="tiktok" type="button" aria-pressed="false"><i class="fa-brands fa-tiktok pf-tiktok" aria-hidden="true"></i> TikTok</button>
@@ -423,12 +437,10 @@
                     <button class="clip-platform-filter" data-clip-status="edited" data-clip-platform="instagram" type="button" aria-pressed="false"><i class="fa-brands fa-instagram pf-instagram" aria-hidden="true"></i> Instagram</button>
                     <button class="clip-platform-filter" data-clip-status="edited" data-clip-platform="kick" type="button" aria-pressed="false"><i class="fa-brands fa-kickstarter pf-kick" aria-hidden="true"></i> Kick</button>
                 </div>
-                <label class="clip-channel-filter">Canal
-                    <select id="edited-channel-filter" data-channel-filter="edited">
-                        <option value="">Todos os canais</option>
-                    </select>
-                </label>
-                <div class="clip-channel-groups" id="edited-clips-groups"></div>
+                <div class="clip-channel-avatars-wrap">
+                    <div class="channel-chips clip-channel-avatars" id="edited-channel-avatars" role="group" aria-label="Filtrar clipes do Editor por canal" tabindex="0"></div>
+                </div>
+                <div class="clip-library-container" id="edited-clips-groups" role="region" aria-label="Clipes do Editor"></div>
             </section>
 
             <template id="channel-clip-carousel-template">
@@ -503,7 +515,7 @@
 
                 <section class="pub-section surface-card p-4" id="pub-composer" aria-labelledby="pub-composer-title">
                     <h2 id="pub-composer-title">Compositor multi-plataforma</h2>
-                    <div class="pub-empty" id="pub-composer-empty">Selecione um clipe editado abaixo ou use <strong>Enviar para Publicações</strong> na aba Clipes.</div>
+                    <div class="pub-empty" id="pub-composer-empty">Selecione um clipe abaixo ou use <strong>Enviar para Publicações</strong> na aba Clips.</div>
                                     <form id="pub-composer-form" class="pub-composer d-grid gap-4" hidden>
                                         <div class="pub-topbar gap-3">
                             <div class="pub-clip-picker" id="pub-clip-picker">

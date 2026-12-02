@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultClipPreferences, matchesClipFilters, readClipPreferences, saveClipPreferences } from "../app/static/js/clips_preferences.js";
+import { defaultClipPreferences, filterLibraryClips, matchesClipFilters, readClipPreferences, saveClipPreferences } from "../app/static/js/clips_preferences.js";
 
 test("preferências persistem e valores inválidos não são restaurados", (t) => {
     globalThis.document = { cookie: "" };
@@ -23,4 +23,17 @@ test("filtros combinam nota, streamer e datas locais inclusivas", () => {
     assert.equal(matchesClipFilters({ ...clip, channel_name: "Outro" }, prefs, now), false);
     assert.equal(matchesClipFilters(clip, { ...prefs, date: "specific", specificDate: "2026-11-25" }, now), true);
     assert.equal(matchesClipFilters(clip, { ...prefs, date: "today" }, now), false);
+});
+
+test("Editor inclui originais e editados; Clips mantém apenas capturados com filtros compartilhados", () => {
+    const clips = [
+        { id: 1, status: "captured", channel_id: 1, viral_score: 9 },
+        { id: 2, status: "edited", channel_id: 1, viral_score: 8 },
+        { id: 3, status: "published", channel_id: 2, viral_score: 9 },
+        { id: 4, status: "captured", channel_id: 1, viral_score: 5 },
+    ];
+    const prefs = { ...defaultClipPreferences(), score: "8" };
+    assert.deepEqual(filterLibraryClips(clips, "captured", "1", prefs).map((clip) => clip.id), [1]);
+    assert.deepEqual(filterLibraryClips(clips, "edited", "1", prefs).map((clip) => clip.id), [1, 2]);
+    assert.deepEqual(filterLibraryClips(clips, "edited", "", prefs).map((clip) => clip.id), [1, 2, 3]);
 });

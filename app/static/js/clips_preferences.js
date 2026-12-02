@@ -47,3 +47,10 @@ export function matchesClipFilters(clip, prefs, now = new Date()) {
     }
     return true;
 }
+
+export function filterLibraryClips(clips, viewStatus, channel, prefs) {
+    return clips.filter((clip) =>
+        (viewStatus !== "captured" || clip.status === "captured")
+        && (!channel || String(clip.channel_id) === channel)
+        && matchesClipFilters(clip, prefs));
+}

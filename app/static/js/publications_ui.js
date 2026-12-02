@@ -276,7 +276,7 @@ function selectClip(clipId) {
 }
 
 async function loadClips() {
-    const data = await api.requestJson("/api/clips?status=edited");
+    const data = await api.requestJson("/api/clips");
     ui.clips = data.clips.filter((clip) => clip.file_url);
     renderClipList(true);
     if (ui.clipId && !currentClip()) ui.clipId = null;
