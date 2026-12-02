@@ -728,7 +728,10 @@ async function removeRecentChannel() {
         }
         const deletedIds = new Set((result.deleted_clip_ids || []).map(String));
         deletedIds.forEach((id) => selectedClipIds.delete(id));
-        if (deletedIds.has(selectedEditorClipId)) selectedEditorClipId = null;
+        if (deletedIds.has(selectedEditorClipId)) {
+            selectedEditorClipId = null;
+            document.querySelector("#editor-clip-analysis").hidden = true;
+        }
         clipNotifications.forget(deletedIds);
         if (openDetailClip && deletedIds.has(String(openDetailClip.id))) closeClipDetails();
         updateBatchControls();
@@ -954,6 +957,7 @@ function videoEditorOptions(clip) {
         originalMediaUrl: clip.media?.original_video || clip.file_url,
         thumbnailUrl: clip.thumbnail_url,
         durationSeconds: clip.duration_seconds,
+        analysisPanel: createClipAnalysisPanel(clip, { allowTrim: false }),
         onLayoutSaved: (layout) => {
             if (clip.media) {
                 clip.media.gameplay_crop = layout.gameplay_crop;
@@ -968,7 +972,7 @@ function videoEditorOptions(clip) {
     };
 }
 
-function openClipInEditor(clip) {
+function openClipInEditor(clip, { applyTrim = false } = {}) {
     if (!clip.file_url) {
         showToast("Este clipe não possui vídeo disponível para edição.", "error");
         return;
@@ -995,11 +999,21 @@ function openClipInEditor(clip) {
     void loadClipLibrary("captured", clipPreferences.platform);
     if (filtersChanged) showToast("Filtros incompatíveis foram limpos para mostrar o clipe no Editor.", "info");
     selectedEditorClipId = String(clip.id);
+    const analysisPanel = document.querySelector("#editor-clip-analysis");
+    analysisPanel.replaceChildren(createClipAnalysisPanel(clip));
+    analysisPanel.hidden = !clip.score_breakdown;
     setView("edited");
     document.querySelectorAll("#edited-clips-groups .clip-card").forEach((card) => {
         card.classList.toggle("is-editor-selected", card.dataset.clipId === selectedEditorClipId);
     });
-    void editorRegistry.open("video", videoEditorOptions(clip)).catch((error) => showToast(error.message, "error"));
+    const options = videoEditorOptions(clip);
+    if (applyTrim) {
+        options.mediaUrl = clip.media.original_video;
+        options.startSec = Number(clip.suggested_trim_start);
+        options.endSec = Number(clip.suggested_trim_end);
+        options.useTrimEditor = true;
+    }
+    void editorRegistry.open("video", options).catch((error) => showToast(error.message, "error"));
 }
 
 function openClipInStudio(clip) {
@@ -1041,6 +1055,75 @@ function openClipDetails(clip) {
 function closeClipDetails() {
     const modal = document.querySelector("#clip-details-modal");
     if (modal.open) modal.close();
+}
+
+function createClipAnalysisPanel(clip, { allowTrim = true } = {}) {
+    const panel = document.createElement("section");
+    panel.className = "clip-analysis-panel";
+    if (!clip.score_breakdown) return panel;
+    const category = document.createElement("span");
+    category.className = "clip-analysis-category";
+    category.textContent = clip.score_breakdown.category || "Destaque Geral";
+    const summary = document.createElement("p");
+    summary.textContent = clip.analysis_summary || "";
+    panel.append(category, summary);
+    for (const [key, label] of [
+        ["audio_score", "Áudio / Energia"], ["semantic_score", "Gancho & Ritmo"],
+        ["visual_score", "Visual"], ["chat_score", "Chat"],
+    ]) {
+        const row = document.createElement("div");
+        row.className = "clip-analysis-score";
+        const name = document.createElement("span");
+        name.textContent = label;
+        const score = clip.score_breakdown[key];
+        const value = document.createElement("span");
+        value.textContent = typeof score === "number" ? `${score.toFixed(1)} / 10` : "Indisponível";
+        const bar = document.createElement("progress");
+        bar.max = 10;
+        bar.value = typeof score === "number" ? score : 0;
+        bar.setAttribute("aria-label", label);
+        row.append(name, bar, value);
+        panel.append(row);
+    }
+    if (clip.suggested_title) {
+        const title = document.createElement("p");
+        const heading = document.createElement("strong");
+        heading.textContent = "Título Viral Sugerido: ";
+        title.append(heading, document.createTextNode(clip.suggested_title));
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "text-button";
+        copy.textContent = "Copiar título";
+        copy.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(clip.suggested_title);
+                showToast("Título copiado.");
+            } catch (error) {
+                showToast(`Não foi possível copiar o título: ${error.message}`, "error");
+            }
+        });
+        panel.append(title, copy);
+    }
+    const start = clip.suggested_trim_start;
+    const end = clip.suggested_trim_end;
+    const duration = Number(clip.duration_seconds);
+    if (typeof start === "number" && typeof end === "number" && end > start
+        && (start > 0 || end < duration - 0.05)) {
+        const hint = document.createElement("p");
+        hint.textContent = `Sugestão de corte: iniciar em ${start.toFixed(1)}s e encerrar em ${end.toFixed(1)}s.`;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "secondary-button";
+        edit.textContent = "Abrir no Editor com este corte";
+        edit.disabled = !clip.media?.original_video;
+        edit.addEventListener("click", () => {
+            closeClipDetails();
+            openClipInEditor(clip, { applyTrim: true });
+        });
+        panel.append(hint);
+        if (allowTrim) panel.append(edit);
+    }
+    return panel;
 }
 
 function renderClipDetails(clip) {
@@ -1093,6 +1176,7 @@ function renderClipDetails(clip) {
     const title = document.createElement("h3");
     title.textContent = clip.title || "Clipe sem título";
     details.append(title);
+    details.append(createClipAnalysisPanel(clip));
     for (const [label, value] of [
         ["Resumo da IA", clip.ai_summary || "Resumo indisponível."],
         ["Descrição", clip.description || "Descrição indisponível."],
@@ -1441,6 +1525,14 @@ async function loadClipLibrary(status, platform = state.clipPlatformFilters[stat
         const query = filters.toString();
         const clips = await fetchClips(query ? `?${query}` : "");
         if (revision !== clipLibraryRevisions[status]) return;
+        if (status === "edited" && selectedEditorClipId) {
+            const selected = clips.find((clip) => String(clip.id) === selectedEditorClipId);
+            if (selected) {
+                const panel = document.querySelector("#editor-clip-analysis");
+                panel.replaceChildren(createClipAnalysisPanel(selected));
+                panel.hidden = !selected.score_breakdown;
+            }
+        }
         renderClipGroups(status, clips);
     } catch (error) {
         if (revision !== clipLibraryRevisions[status]) return;
@@ -1873,7 +1965,10 @@ async function deleteConfirmedClips() {
         });
         const deleted = new Set(data.deleted_clip_ids.map(String));
         deleted.forEach((id) => selectedClipIds.delete(id));
-        if (deleted.has(selectedEditorClipId)) selectedEditorClipId = null;
+        if (deleted.has(selectedEditorClipId)) {
+            selectedEditorClipId = null;
+            document.querySelector("#editor-clip-analysis").hidden = true;
+        }
         clipNotifications.forget(deleted);
         if (openDetailClip && deleted.has(String(openDetailClip.id))) closeClipDetails();
         document.querySelector("#clip-delete-modal").close();

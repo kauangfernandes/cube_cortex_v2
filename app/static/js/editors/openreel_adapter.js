@@ -27,6 +27,14 @@ async function openEmbeddedEditor(payload) {
     status.className = "openreel-embedded-status";
     status.setAttribute("role", "status");
     status.textContent = "Carregando OpenReel…";
+    if (payload.analysisPanel?.children.length) {
+        const analysis = document.createElement("details");
+        analysis.className = "openreel-analysis";
+        const label = document.createElement("summary");
+        label.textContent = "Informações da análise";
+        analysis.append(label, payload.analysisPanel);
+        container.append(analysis);
+    }
     container.append(iframe, status);
     const controller = new AbortController();
     let closed = false;
@@ -295,15 +303,17 @@ export class OpenReelAdapter {
         if (!payload?.clipId || !payload?.mediaUrl) {
             throw new TypeError("O editor de vídeo precisa de clipId e mediaUrl.");
         }
-        const build = await fetch(OPENREEL_URL, { method: "HEAD", cache: "no-store" });
-        if (build.ok) {
-            if (!build.headers.get("content-type")?.includes("text/html")) {
-                throw new Error("O build local do OpenReel não contém um HTML válido.");
+        if (!payload.useTrimEditor) {
+            const build = await fetch(OPENREEL_URL, { method: "HEAD", cache: "no-store" });
+            if (build.ok) {
+                if (!build.headers.get("content-type")?.includes("text/html")) {
+                    throw new Error("O build local do OpenReel não contém um HTML válido.");
+                }
+                return openEmbeddedEditor(payload);
             }
-            return openEmbeddedEditor(payload);
-        }
-        if (build.status !== 404) {
-            throw new Error(`Não foi possível verificar o build do OpenReel (${build.status}).`);
+            if (build.status !== 404) {
+                throw new Error(`Não foi possível verificar o build do OpenReel (${build.status}).`);
+            }
         }
 
         const overlay = buildEditorModal();
@@ -315,6 +325,7 @@ export class OpenReelAdapter {
         });
         const video = find("video");
         const form = find("form");
+        if (payload.analysisPanel) form.append(payload.analysisPanel);
         const status = find(".editor-status");
         const canvas = find("canvas");
         const context = canvas.getContext("2d");
@@ -391,6 +402,9 @@ export class OpenReelAdapter {
         form.elements.volume.addEventListener("input", updateControls);
         video.addEventListener("loadedmetadata", () => {
             form.elements.end.value = String(payload.endSec ?? video.duration);
+            if (payload.useTrimEditor && Number(payload.startSec) < video.duration) {
+                video.currentTime = Number(payload.startSec);
+            }
             status.textContent = "Ajuste o intervalo e exporte o trecho.";
             record();
         }, { once: true });

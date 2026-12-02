@@ -373,6 +373,11 @@ class PublishRouteTests(unittest.TestCase):
                     duration_seconds REAL,
                     hashtags_json TEXT,
                     viral_score REAL NOT NULL DEFAULT 0.0,
+                    score_breakdown_json TEXT,
+                    suggested_title TEXT,
+                    suggested_trim_start REAL,
+                    suggested_trim_end REAL,
+                    analysis_summary TEXT,
                     created_at TEXT
                 );
                 """

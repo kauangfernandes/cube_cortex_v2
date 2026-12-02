@@ -79,6 +79,12 @@ def init_db() -> None:
                     CHECK (status IN ('captured', 'edited', 'published')),
                 hashtags_json TEXT,
                 viral_score REAL NOT NULL DEFAULT 0.0 CHECK (viral_score BETWEEN 0.0 AND 10.0),
+                score_breakdown_json TEXT,
+                suggested_title TEXT,
+                suggested_trim_start REAL,
+                suggested_trim_end REAL,
+                analysis_summary TEXT,
+                chat_signals_json TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
             );
 
@@ -141,13 +147,18 @@ def init_db() -> None:
 
 def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:
     """Adiciona metadados sem modificar os clipes existentes."""
-    for column in ("description", "ai_summary", "edited_video_path",
-                   "gameplay_crop_json", "facecam_crop_json"):
+    for column, column_type in (
+        ("description", "TEXT"), ("ai_summary", "TEXT"), ("edited_video_path", "TEXT"),
+        ("gameplay_crop_json", "TEXT"), ("facecam_crop_json", "TEXT"),
+        ("score_breakdown_json", "TEXT"), ("suggested_title", "TEXT"),
+        ("suggested_trim_start", "REAL"), ("suggested_trim_end", "REAL"),
+        ("analysis_summary", "TEXT"), ("chat_signals_json", "TEXT"),
+    ):
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(clips)")}
         if column in columns:
             continue
         try:
-            connection.execute(f"ALTER TABLE clips ADD COLUMN {column} TEXT")
+            connection.execute(f"ALTER TABLE clips ADD COLUMN {column} {column_type}")
         except sqlite3.OperationalError:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(clips)")}
             if column not in columns:

@@ -49,6 +49,7 @@ class ChatAnalyzer:
         self._messages: deque[dict[str, Any]] = deque(maxlen=100)
         self._kick_seen_ids: set[str] = set()
         self._warning: str | None = None
+        self._started_at: float | None = None
 
     def start(self, context: MediaContext) -> None:
         """Inicia a coleta pública independentemente da vigilância de cortes."""
@@ -77,6 +78,7 @@ class ChatAnalyzer:
                 self._notify_change()
                 return
             self._warning = None
+            self._started_at = None
             stop = threading.Event()
             self._stop = stop
             self._thread = threading.Thread(
@@ -95,6 +97,7 @@ class ChatAnalyzer:
             self._socket = None
             self._messages.clear()
             self._warning = None
+            self._started_at = None
             self._notify_change()
             if process is not None and process.poll() is None:
                 process.terminate()
@@ -141,6 +144,26 @@ class ChatAnalyzer:
         ]
         return {"recent_messages": recent, "spikes": spikes, "chat_warning": warning}
 
+    def signals_for_interval(self, start: float, end: float) -> dict[str, float | int] | None:
+        """Obtém agregados somente quando a coleta cobre todo o intervalo."""
+        with self._lock:
+            messages = list(self._messages)
+            if (self._started_at is None or start < self._started_at or end <= start
+                    or self._thread is None or not self._thread.is_alive() or self._warning
+                    or (len(messages) == self._messages.maxlen
+                        and messages and min(float(item["timestamp"]) for item in messages) > start)):
+                return None
+        selected = [message for message in messages if start <= float(message["timestamp"]) < end]
+        buckets: dict[int, int] = {}
+        reactions = 0
+        for message in selected:
+            bucket = int(float(message["timestamp"]) - start)
+            buckets[bucket] = buckets.get(bucket, 0) + 1
+            if re.search(r"\b(?:k{3,}|kekw|lul|omegalul|mds|clips?)\b", message["text"], re.I):
+                reactions += 1
+        return {"duration_seconds": end - start, "message_count": len(selected),
+                "reaction_count": reactions, "peak_per_second": max(buckets.values(), default=0)}
+
     def _collect_kick(self, handle: str, chatroom_id: int, stop: threading.Event) -> None:
         try:
             import websocket
@@ -179,6 +202,7 @@ class ChatAnalyzer:
                     with self._lock:
                         if not stop.is_set():
                             self._warning = None
+                            self._started_at = time.time()
                             self._notify_change()
                     return
                 if name in {"pusher:error", "pusher_internal:subscription_error"}:
@@ -206,6 +230,8 @@ class ChatAnalyzer:
                 if not stop.is_set() and message["id"] not in self._kick_seen_ids:
                     self._kick_seen_ids.add(message["id"])
                     self._messages.append(message)
+                    if self._started_at is None or self._warning:
+                        self._started_at = time.time()
                     self._warning = None
                     self._notify_change()
 
@@ -215,6 +241,7 @@ class ChatAnalyzer:
                 with self._lock:
                     if not stop.is_set():
                         self._warning = "Chat público da Kick indisponível; tentando novamente."
+                        self._started_at = None
                         self._notify_change()
 
         while not stop.is_set():
@@ -298,6 +325,8 @@ class ChatAnalyzer:
                                     item["id"] == message["id"] for item in self._messages
                                 ):
                                     self._messages.append(message)
+                                    if self._started_at is None or self._warning:
+                                        self._started_at = time.time()
                                     self._warning = None
                                     self._notify_change()
                     process.stdout.close()
@@ -317,6 +346,7 @@ class ChatAnalyzer:
             with self._lock:
                 if not stop.is_set():
                     self._warning = "Chat público indisponível; tentando novamente."
+                    self._started_at = None
                     self._notify_change()
             if stop.wait(15):
                 return

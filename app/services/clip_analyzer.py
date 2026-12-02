@@ -11,7 +11,9 @@ from pathlib import Path
 from app.database import DatabaseManager
 from app.engines.video_engine import ClipNotFoundError, VideoSourceError
 from app.services.ai_manager import AIManager
+from app.services.clip_scoring_engine import ClipScoringEngine
 from app.services.hashtag_analyzer import HashtagAnalyzer
+from app.services.resource_monitor import ResourceMonitor
 from config import CLIPS_RAW_DIR
 
 logger = logging.getLogger(__name__)
@@ -26,7 +28,7 @@ class ClipAnalyzerService:
         with DatabaseManager() as connection:
             row = connection.execute(
                 """SELECT c.file_path, c.title, c.duration_seconds, c.source_type,
-                          ch.channel_name, ch.channel_handle, ch.platform
+                          c.chat_signals_json, ch.channel_name, ch.channel_handle, ch.platform
                    FROM clips c LEFT JOIN channels ch ON ch.id = c.channel_id
                    WHERE c.id = ?""", (clip_id,),
             ).fetchone()
@@ -42,13 +44,23 @@ class ClipAnalyzerService:
         peaks, has_audio = manager._detect_audio_peaks(source)
         audio_score = max((peak[2] for peak in peaks), default=0.0)
         speech = ""
+        transcript: list[dict] = []
         warnings: list[str] = []
-        if has_audio and manager.is_enabled():
+        ai_enabled = manager.is_enabled()
+        profile = manager._get_active_profile() if ai_enabled else "lite"
+        if profile == "auto":
+            profile = ResourceMonitor().detect_best_profile()
+        if has_audio and ai_enabled:
             try:
-                model = manager.get_whisper_model("lite")
+                model = manager.get_whisper_model(profile)
                 with manager._whisper_audio(source) as audio:
                     segments, _ = model.transcribe(audio)
-                    speech = " ".join(str(segment.text).strip() for segment in segments).strip()
+                    for segment in segments:
+                        text = str(segment.text).strip()
+                        if text:
+                            transcript.append({"text": text, "start": getattr(segment, "start", None),
+                                               "end": getattr(segment, "end", None)})
+                    speech = " ".join(item["text"] for item in transcript)
             except (ImportError, OSError, RuntimeError, ValueError, TypeError, MemoryError,
                     AttributeError, subprocess.SubprocessError) as exc:
                 logger.warning("Transcrição do clipe %s indisponível: %s", clip_id, exc)
@@ -92,12 +104,24 @@ class ClipAnalyzerService:
             *tags["niche_tags"], *tags["viral_tags"],
             *(tags["platform_specific_tags"] if tag_platform else []),
         ]
+        chat_signals = json.loads(row["chat_signals_json"]) if row["chat_signals_json"] else None
+        if chat_signals is not None and not isinstance(chat_signals, dict):
+            raise ValueError(f"Sinais de chat inválidos no clipe {clip_id}.")
+        scoring = ClipScoringEngine().analyze(
+            source, duration, transcript, row["title"] or "", channel, profile,
+            has_audio, chat_signals, use_llm=ai_enabled,
+        )
         with DatabaseManager() as connection:
             cursor = connection.execute(
                 """UPDATE clips SET title = ?, ai_summary = ?, description = ?,
-                   hashtags_json = ?, viral_score = ? WHERE id = ?""",
+                   hashtags_json = ?, viral_score = ?, score_breakdown_json = ?,
+                   suggested_title = ?, suggested_trim_start = ?, suggested_trim_end = ?,
+                   analysis_summary = ? WHERE id = ?""",
                 (metadata["title"], metadata["ai_summary"], metadata["description"],
-                 json.dumps(metadata["hashtags"], ensure_ascii=False), metadata["viral_score"], clip_id),
+                 json.dumps(metadata["hashtags"], ensure_ascii=False), scoring["viral_score"],
+                 json.dumps(scoring["score_breakdown"], ensure_ascii=False), scoring["suggested_title"],
+                 scoring["suggested_trim_start"], scoring["suggested_trim_end"],
+                 scoring["analysis_summary"], clip_id),
             )
             if cursor.rowcount != 1:
                 raise ClipNotFoundError("Clipe removido durante a análise.")

@@ -116,6 +116,7 @@ def save_live_clip(
     context: MediaContext, source: Path, start: float, end: float,
     stop: threading.Event, title: str, commit_lock: threading.Lock, *,
     automatic: bool = False, metadata: dict | None = None, chat_score: float = 0.0,
+    chat_signals: dict | None = None,
 ) -> dict:
     """Recorta com precisão, cria a thumbnail e persiste os arquivos juntos."""
     if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
@@ -178,13 +179,13 @@ def save_live_clip(
                 cursor = connection.execute(
                     """INSERT INTO clips (channel_id, source_type, source_url, title,
                        file_path, thumbnail_path, duration_seconds, status,
-                       description, ai_summary, hashtags_json, viral_score, created_at)
-                       VALUES (?, 'live', ?, ?, ?, ?, ?, 'captured', ?, ?, ?, ?, ?)""",
+                       description, ai_summary, hashtags_json, viral_score, created_at, chat_signals_json)
+                       VALUES (?, 'live', ?, ?, ?, ?, ?, 'captured', ?, ?, ?, ?, ?, ?)""",
                     (channel["id"], context.stream_or_video_url, title, str(output),
                      str(thumbnail), clip_duration, metadata["description"] if metadata else None,
                      metadata["ai_summary"] if metadata else None,
                      json.dumps(metadata["hashtags"], ensure_ascii=False) if metadata else None,
-                     viral_score, created_at),
+                     viral_score, created_at, json.dumps(chat_signals) if chat_signals is not None else None),
                 )
                 clip_id = int(cursor.lastrowid)
         return {"id": clip_id, "channel_id": channel["id"],
@@ -272,6 +273,9 @@ class LiveWatchWorker:
 
     def chat_status(self) -> dict:
         return self._chat_analyzer.status()
+
+    def chat_signals_for_interval(self, start: float, end: float) -> dict | None:
+        return self._chat_analyzer.signals_for_interval(start, end)
 
     def wait_for_chat_update(self, revision: int, timeout: float = 15) -> int:
         return self._chat_analyzer.wait_for_update(revision, timeout)
@@ -416,7 +420,9 @@ class LiveWatchWorker:
                     )
                     clip = save_live_clip(context, buffer, start, end,
                                           stop, metadata["title"], self._lock,
-                                          automatic=True, metadata=metadata)
+                                          automatic=True, metadata=metadata,
+                                          chat_signals=self._chat_analyzer.signals_for_interval(
+                                              capture_start.timestamp() + start, capture_start.timestamp() + end))
                     last_clip_time = time.monotonic()
                     with self._lock:
                         if not stop.is_set():

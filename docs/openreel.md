@@ -19,6 +19,17 @@ rejeitados antes de iniciar o upload. O MP4 temporário é removido após o envi
 
 O modo Gameplay renderiza uma composição temporária 9:16 antes da importação,
 sem substituir o vídeo salvo. O resultado final só é salvo após a exportação.
+Ao escolher uma sugestão de corte da análise, abre-se o editor FFmpeg com o
+intervalo preenchido sobre o vídeo original; confirme e exporte para salvá-lo.
+O OpenReel incorporado continua disponível para edição direta sem esse atalho.
+Na análise individual ou em fila, a nota combina áudio (30%), fala (35%),
+visual (20%) e chat (15%), redistribuindo os pesos dos sinais indisponíveis.
+O perfil Lite não carrega OpenCV para essa pontuação; modelos Whisper seguem o
+perfil ativo, e o Ollama local só é consultado se já houver modelo carregado
+nos perfis superiores. O chat só contribui quando a coleta cobriu o intervalo
+do clipe: são salvos agregados, não as mensagens. Clipes antigos sem esses
+dados não recebem uma nota de chat. Os recortes são sugestões baseadas em
+silêncio e devem ser conferidos antes da exportação.
 Os cabeçalhos COOP/COEP são aplicados às rotas do build, mas isso, isoladamente,
 não torna o iframe `crossOriginIsolated`: a página principal também precisa
 estar isolada para recursos que exijam `SharedArrayBuffer`.

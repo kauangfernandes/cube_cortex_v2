@@ -142,7 +142,7 @@ function ensureDraft(platform) {
     if (!ui.drafts[platform]) {
         const clip = currentClip();
         ui.drafts[platform] = {
-            title: clip?.title || "",
+            title: clip?.suggested_title || clip?.title || "",
             caption: platform === "tiktok" ? "" : clip?.description || "",
             hashtags: (clip?.hashtags || []).map((tag) => `#${String(tag).replace(/^#/, "")}`).join(" "),
         };
@@ -256,6 +256,7 @@ function renderTabs() {
 }
 
 function selectClip(clipId) {
+    if (ui.clipId === clipId && currentClip()) return;
     ui.clipId = clipId;
     ui.drafts = {};
     const clip = currentClip();

@@ -71,6 +71,9 @@ def _serialize_clip(row: sqlite3.Row) -> dict:
     tags = json.loads(row["hashtags_json"]) if row["hashtags_json"] else []
     if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
         raise ValueError(f"Hashtags inválidas no clipe {row['id']}.")
+    breakdown = json.loads(row["score_breakdown_json"]) if row["score_breakdown_json"] else None
+    if breakdown is not None and not isinstance(breakdown, dict):
+        raise ValueError(f"Detalhes da pontuação inválidos no clipe {row['id']}.")
     gameplay = json.loads(row["gameplay_crop_json"]) if row["gameplay_crop_json"] else None
     facecam = json.loads(row["facecam_crop_json"]) if row["facecam_crop_json"] else None
     path = row["file_path"]
@@ -86,6 +89,11 @@ def _serialize_clip(row: sqlite3.Row) -> dict:
         "description": row["description"] or "",
         "hashtags": tags,
         "ai_summary": row["ai_summary"] or "",
+        "score_breakdown": breakdown,
+        "suggested_title": row["suggested_title"],
+        "suggested_trim_start": row["suggested_trim_start"],
+        "suggested_trim_end": row["suggested_trim_end"],
+        "analysis_summary": row["analysis_summary"],
         "media": {"original_video": original, "edited_video": edited, "cover_image": cover,
                   "gameplay_crop": gameplay, "facecam_crop": facecam},
         "channel_id": row["channel_id"], "channel_name": channel_name,

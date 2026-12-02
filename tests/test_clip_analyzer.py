@@ -62,7 +62,9 @@ class ClipAnalyzerTests(unittest.TestCase):
         model = SimpleNamespace(transcribe=lambda audio: (
             iter([SimpleNamespace(text="Vitória incrível! Consegui vencer.")]), None))
         with patch.object(ai_manager.AIManager, "is_enabled", return_value=True), \
+                patch.object(ai_manager.AIManager, "_get_active_profile", return_value="lite"), \
                 patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([(1, 2, 0.9)], True)), \
+                patch("app.services.clip_scoring_engine.audio_envelope", return_value=[0.1] * 80), \
                 patch.object(ai_manager.AIManager, "_whisper_audio", return_value=nullcontext("pcm")), \
                 patch.object(ai_manager.AIManager, "get_whisper_model", return_value=model) as get_model:
             response = self.client.post("/api/clips/1/analyze")
@@ -79,10 +81,32 @@ class ClipAnalyzerTests(unittest.TestCase):
         self.assertEqual(row["title"], clip["title"])
         self.assertEqual(json.loads(row["hashtags_json"]), clip["hashtags"])
         self.assertEqual(row["viral_score"], clip["viral_score"])
+        self.assertEqual(json.loads(row["score_breakdown_json"]), clip["score_breakdown"])
+        self.assertEqual(row["suggested_title"], clip["suggested_title"])
+
+    def test_analysis_uses_persisted_chat_for_this_clip(self):
+        signals = {"duration_seconds": 20, "message_count": 40,
+                   "reaction_count": 30, "peak_per_second": 5}
+        with self.factory() as connection:
+            connection.execute("UPDATE clips SET chat_signals_json=? WHERE id=1", (json.dumps(signals),))
+        with patch.object(ai_manager.AIManager, "is_enabled", return_value=False), \
+                patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([], True)), \
+                patch("app.services.clip_scoring_engine.audio_envelope", return_value=[0] * 8 + [0.1] * 72):
+            response = self.client.post("/api/clips/1/analyze")
+        self.assertEqual(response.status_code, 200)
+        clip = response.json["data"]["clip"]
+        self.assertGreater(clip["score_breakdown"]["chat_score"], 0)
+        self.assertEqual(clip["suggested_trim_start"], 1.75)
+        with self.factory() as connection:
+            row = connection.execute("SELECT * FROM clips WHERE id=1").fetchone()
+            self.assertEqual(row["suggested_trim_start"], clip["suggested_trim_start"])
+            self.assertEqual(row["analysis_summary"], clip["analysis_summary"])
 
     def test_fallback_is_honest_and_missing_original_is_rejected(self):
         with patch.object(ai_manager.AIManager, "is_enabled", return_value=True), \
+                patch.object(ai_manager.AIManager, "_get_active_profile", return_value="lite"), \
                 patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([(1, 2, 0.8)], True)), \
+                patch("app.services.clip_scoring_engine.audio_envelope", return_value=[0.1] * 80), \
                 patch.object(ai_manager.AIManager, "get_whisper_model", side_effect=ImportError("whisper")):
             response = self.client.post("/api/clips/2/analyze")
         self.assertEqual(response.status_code, 200)
@@ -98,6 +122,7 @@ class ClipAnalyzerTests(unittest.TestCase):
 
     def test_repeated_fallback_does_not_duplicate_channel_name(self):
         with patch.object(ai_manager.AIManager, "is_enabled", return_value=False), \
+                patch("app.services.clip_scoring_engine.audio_envelope", return_value=[0.1] * 80), \
                 patch.object(ai_manager.AIManager, "_detect_audio_peaks", return_value=([(1, 2, 0.8)], True)):
             first = self.client.post("/api/clips/2/analyze").json["data"]["clip"]
             second = self.client.post("/api/clips/2/analyze").json["data"]["clip"]
