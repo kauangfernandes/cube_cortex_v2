@@ -58,7 +58,6 @@ let chatStreamContext = null;
 let chatStreamRevision = 0;
 let streamStatusRevision = 0;
 let activeClipsRevision = 0;
-let topClipsPage = 0;
 let streamMutation = false;
 
 function updateChatStream() {
@@ -1207,58 +1206,54 @@ function updateClipCarouselControls(carousel) {
     const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
     const card = container.querySelector(".clip-card");
     const step = card ? card.getBoundingClientRect().width + parseFloat(getComputedStyle(container).columnGap) : 0;
-    const pages = step && maxScroll > 1 ? Math.ceil(maxScroll / step) + 1 : 1;
+    const pages = step && maxScroll > 1 ? Math.ceil((maxScroll - 1) / step) + 1 : 1;
     const position = maxScroll > 1 && maxScroll - container.scrollLeft <= 1
         ? pages : step ? Math.min(pages, Math.round(container.scrollLeft / step) + 1) : 1;
-    carousel.previous.disabled = container.scrollLeft <= 1 || !container.clientWidth;
-    carousel.next.disabled = maxScroll - container.scrollLeft <= 1 || !container.clientWidth;
-    carousel.viewport.classList.toggle("has-previous", !carousel.previous.disabled);
-    carousel.viewport.classList.toggle("has-next", !carousel.next.disabled);
+    const start = Math.floor((position - 1) / 5) * 5;
+    carousel.previous.disabled = start === 0 || !container.clientWidth;
+    carousel.next.disabled = start + 5 >= pages || !container.clientWidth;
+    carousel.viewport.classList.toggle("has-previous", container.scrollLeft > 1);
+    carousel.viewport.classList.toggle("has-next", maxScroll - container.scrollLeft > 1);
     carousel.indicator.hidden = clips.length === 0;
-    if (carousel.indicator.children.length !== pages) {
+    const windowKey = `${start}:${pages}`;
+    if (carousel.indicator.dataset.windowKey !== windowKey) {
         carousel.indicator.replaceChildren();
-        for (let index = 0; index < pages; index += 1) {
+        carousel.indicator.dataset.windowKey = windowKey;
+        for (let index = start; index < Math.min(start + 5, pages); index += 1) {
             const tab = document.createElement("button");
             tab.type = "button";
             tab.className = "carousel-tab";
             tab.textContent = String(index + 1);
             tab.setAttribute("aria-label", `Página ${index + 1} de ${pages}`);
             tab.setAttribute("aria-controls", container.id);
-            tab.addEventListener("click", () => {
-                const currentCard = container.querySelector(".clip-card");
-                if (!currentCard) return;
-                const gap = parseFloat(getComputedStyle(container).columnGap);
-                container.scrollTo({
-                    left: index * (currentCard.getBoundingClientRect().width + gap),
-                    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-                });
-            });
+            tab.addEventListener("click", () => scrollClipCarouselTo(carousel, index));
             carousel.indicator.append(tab);
         }
     }
     [...carousel.indicator.children].forEach((tab, index) => {
-        const active = index + 1 === position;
+        const active = start + index + 1 === position;
         tab.classList.toggle("is-active", active);
         if (active) tab.setAttribute("aria-current", "page");
         else tab.removeAttribute("aria-current");
     });
-    const activeTab = carousel.indicator.children[position - 1];
-    if (activeTab && !carousel.indicator.hidden) {
-        const bounds = carousel.indicator.getBoundingClientRect();
-        const tabBounds = activeTab.getBoundingClientRect();
-        if (tabBounds.left < bounds.left) carousel.indicator.scrollLeft += tabBounds.left - bounds.left;
-        else if (tabBounds.right > bounds.right) carousel.indicator.scrollLeft += tabBounds.right - bounds.right;
-    }
 }
 
-function scrollClipCarousel(carousel, direction) {
+function scrollClipCarouselTo(carousel, index) {
     const card = carousel.container.querySelector(".clip-card");
     if (!card) return;
     const gap = parseFloat(getComputedStyle(carousel.container).columnGap);
-    carousel.container.scrollBy({
-        left: direction * (card.getBoundingClientRect().width + gap),
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    carousel.container.scrollTo({
+        left: index * (card.getBoundingClientRect().width + gap),
+        behavior: "auto",
     });
+    updateClipCarouselControls(carousel);
+}
+
+function scrollClipCarousel(carousel, direction) {
+    const active = carousel.indicator.querySelector('[aria-current="page"]');
+    if (!active) return;
+    const start = Math.floor((Number(active.textContent) - 1) / 5) * 5;
+    scrollClipCarouselTo(carousel, Math.max(0, start + direction * 5));
 }
 
 function registerClipCarousel(wrapper) {
@@ -1471,20 +1466,13 @@ async function loadActiveClips() {
 
 function updateTopClips(error = "") {
     const clips = error ? [] : state.activeClips;
-    const pages = Math.max(1, Math.ceil(clips.length / 4));
-    topClipsPage = Math.min(topClipsPage, pages - 1);
-    document.querySelector("#top-clips-pages").hidden = clips.length <= 4;
-    document.querySelector("#top-clips-page").textContent = `${topClipsPage + 1} / ${pages}`;
-    document.querySelector("#top-clips-previous").disabled = topClipsPage === 0;
-    document.querySelector("#top-clips-next").disabled = topClipsPage >= pages - 1;
     renderTopClips(
-        document.querySelector("#top-clips-grid"),
+        document.querySelector("#top-clips-list"),
         document.querySelector("#top-clips-count"),
         clips,
         openClipDetails,
         formatTime,
         error,
-        topClipsPage,
     );
 }
 
@@ -1849,14 +1837,6 @@ async function initializeRecentChannels() {
 
 initializeClipCarousels();
 initializeFeedAccordions();
-document.querySelector("#top-clips-previous").addEventListener("click", () => {
-    topClipsPage = Math.max(0, topClipsPage - 1);
-    updateTopClips();
-});
-document.querySelector("#top-clips-next").addEventListener("click", () => {
-    topClipsPage += 1;
-    updateTopClips();
-});
 document.querySelector("#channel-delete-confirm").addEventListener("click", () => void removeRecentChannel());
 document.querySelector("#channel-delete-cancel").addEventListener("click", () => document.querySelector("#channel-delete-modal").close());
 document.querySelector("#channel-delete-modal").addEventListener("cancel", (event) => {

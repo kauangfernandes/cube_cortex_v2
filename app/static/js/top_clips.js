@@ -5,7 +5,7 @@ function clipScore(clip) {
     return score > 0 || String(clip.ai_summary || "").trim() ? score : null;
 }
 
-export function selectTopClips(clips, page = 0) {
+export function selectTopClips(clips) {
     return [...clips].sort((a, b) => {
         const aScore = clipScore(a);
         const bScore = clipScore(b);
@@ -15,12 +15,12 @@ export function selectTopClips(clips, page = 0) {
         const left = a.created_at || "";
         const right = b.created_at || "";
         return (left < right ? 1 : left > right ? -1 : 0) || Number(b.id) - Number(a.id);
-    }).slice(page * 4, page * 4 + 4);
+    }).slice(0, 5);
 }
 
-export function renderTopClips(container, count, clips, onOpen, formatTime, error = "", page = 0) {
-    const top = selectTopClips(clips, page);
-    const key = JSON.stringify([top, error, page, clips.length]);
+export function renderTopClips(container, count, clips, onOpen, formatTime, error = "") {
+    const top = selectTopClips(clips);
+    const key = JSON.stringify([top, error]);
     if (container.dataset.renderKey === key) return;
     container.dataset.renderKey = key;
     count.textContent = `Top ${top.length}`;
@@ -33,10 +33,21 @@ export function renderTopClips(container, count, clips, onOpen, formatTime, erro
         return;
     }
 
-    for (const clip of top) {
+    for (const [index, clip] of top.entries()) {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "top-clip";
+        button.className = index === 0 ? "top-clip top-clip-podium" : "top-clip";
+        const rank = document.createElement("span");
+        rank.className = "top-clip-rank";
+        if (index === 0) {
+            const trophy = document.createElement("i");
+            trophy.className = "fa-solid fa-trophy";
+            trophy.setAttribute("aria-hidden", "true");
+            rank.append(trophy);
+        }
+        const rankNumber = document.createElement("span");
+        rankNumber.textContent = `#${index + 1}`;
+        rank.append(rankNumber);
         const thumbnail = document.createElement("span");
         thumbnail.className = "top-clip-thumbnail";
         if (clip.thumbnail_url) {
@@ -58,33 +69,27 @@ export function renderTopClips(container, count, clips, onOpen, formatTime, erro
         const duration = document.createElement("span");
         duration.className = "top-clip-duration";
         duration.textContent = formatTime(clip.duration_seconds);
-        const score = clipScore(clip);
-        const rating = document.createElement("span");
-        rating.className = "top-clip-score";
-        rating.textContent = score === null ? "—" : score.toFixed(1);
-        const scoreLabel = score === null ? "Nota indisponível" : `Nota viral da IA: ${score.toFixed(1)} de 10`;
-        button.setAttribute("aria-label", `Abrir detalhes: ${clip.title || "Clipe sem título"}. ${scoreLabel}. Duração ${duration.textContent}`);
-        thumbnail.append(duration, rating);
+        thumbnail.append(duration);
         const title = document.createElement("span");
         title.className = "top-clip-title";
         title.textContent = clip.title || "Clipe sem título";
         title.title = title.textContent;
-        button.append(thumbnail, title);
+        const score = clipScore(clip);
+        const ratingGroup = document.createElement("span");
+        ratingGroup.className = "top-clip-rating";
+        const face = document.createElement("i");
+        const faceType = index === 0 || (score !== null && score >= 8)
+            ? "grin-stars" : score !== null && score >= 6 ? "smile-beam" : "meh";
+        face.className = `fa-solid fa-face-${faceType} top-clip-face top-clip-face-${faceType}`;
+        face.setAttribute("aria-hidden", "true");
+        const rating = document.createElement("span");
+        rating.className = "top-clip-score";
+        rating.textContent = score === null ? "—" : score.toFixed(1);
+        const scoreLabel = score === null ? "Nota indisponível" : `Nota viral da IA: ${score.toFixed(1)} de 10`;
+        button.setAttribute("aria-label", `Posição ${index + 1}. Abrir detalhes: ${title.textContent}. ${scoreLabel}. Duração ${duration.textContent}`);
+        ratingGroup.append(face, rating);
+        button.append(rank, thumbnail, title, ratingGroup);
         button.addEventListener("click", () => onOpen(clip));
         container.append(button);
-    }
-    if (clips.length > 4) {
-        for (let i = top.length; i < 4; i += 1) {
-            const spacer = document.createElement("span");
-            spacer.className = "top-clip top-clip-spacer";
-            spacer.setAttribute("aria-hidden", "true");
-            const thumbnail = document.createElement("span");
-            thumbnail.className = "top-clip-thumbnail";
-            const title = document.createElement("span");
-            title.className = "top-clip-title";
-            title.textContent = " ";
-            spacer.append(thumbnail, title);
-            container.append(spacer);
-        }
     }
 }
