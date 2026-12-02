@@ -7,6 +7,7 @@ import { openReelAdapter } from "./editors/openreel_adapter.js";
 import { gameplayPreEditor } from "./editors/gameplay_preeditor.js";
 import { ToastNotifier } from "./toast_notifier.js";
 import { initializePublications, refreshPublications, sendClipToPublications } from "./publications_ui.js";
+import { renderTopClips } from "./top_clips.js";
 
 const state = {
     activeContext: null,
@@ -1331,6 +1332,7 @@ async function loadActiveClips() {
         state.activeClips = [];
         state.activeClipsCount = 0;
         renderClipGroups("active", [], "Busque um conteúdo para ver os clipes desta sessão.");
+        updateTopClips();
         document.querySelector("#clear-active-clips").disabled = true;
         document.querySelector("#analyze-highlights-button").disabled = true;
         return;
@@ -1344,13 +1346,26 @@ async function loadActiveClips() {
         state.activeClipsCount = state.activeClips.length;
         if (!hadClips && state.activeClipsCount) document.querySelector("#active-clips-accordion").open = true;
         renderClipGroups("active", state.activeClips, "Nenhum clipe associado aos canais ativos ainda.");
+        updateTopClips();
         document.querySelector("#clear-active-clips").disabled = state.activeClipsCount === 0;
         document.querySelector("#analyze-highlights-button").disabled =
             !state.aiEnabled || !state.activeClips.some((clip) => clip.channel_id === state.activeChannelId && clip.file_url);
     } catch (error) {
         if (revision !== activeClipsRevision) return;
         renderClipGroups("active", [], error.message, true);
+        updateTopClips(error.message);
     }
+}
+
+function updateTopClips(error = "") {
+    renderTopClips(
+        document.querySelector("#top-clips-grid"),
+        document.querySelector("#top-clips-count"),
+        error ? [] : state.activeClips,
+        openClipDetails,
+        formatTime,
+        error,
+    );
 }
 
 async function refreshClipViews() {
@@ -1549,6 +1564,7 @@ function initializeStudioForms() {
         document.querySelector("#clear-active-clips").disabled = true;
         document.querySelector("#analyze-highlights-button").disabled = true;
         renderClipGroups("active", [], "Lista ativa limpa. Os arquivos continuam disponíveis na biblioteca.");
+        updateTopClips();
         document.querySelector("#suggestions-list").innerHTML =
             '<p class="empty-note">Os destaques sugeridos aparecerão aqui.</p>';
         showToast("Lista ativa limpa; os arquivos continuam arquivados.");
