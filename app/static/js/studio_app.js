@@ -900,7 +900,19 @@ function createClipCard(clip, viewStatus) {
     const icon = document.createElement("i");
     icon.className = "fa-solid fa-circle-info";
     icon.setAttribute("aria-hidden", "true");
-    open.append(icon, document.createTextNode(" Detalhes"));
+    open.append(icon);
+    if (viewStatus === "captured") {
+        open.title = "Detalhes";
+        open.setAttribute("aria-label", `Detalhes de ${clip.title || "clipe"}`);
+        const eye = document.createElement("i");
+        eye.className = "fa-solid fa-eye clip-list-eye";
+        eye.setAttribute("aria-hidden", "true");
+        open.append(eye);
+    }
+    const openLabel = document.createElement("span");
+    openLabel.className = "clip-open-label";
+    openLabel.textContent = " Detalhes";
+    open.append(openLabel);
     open.addEventListener("click", () => openClipDetails(clip));
     body.append(open);
     if (viewStatus === "captured") {
@@ -1362,7 +1374,7 @@ async function loadClipLibrary(status, platform = state.clipPlatformFilters[stat
 
 function renderCapturedChannelFilters(groups) {
     const container = document.querySelector("#captured-channel-avatars");
-    const entries = [...groups].map(([key, clips]) => {
+    const entries = [...groups].filter(([key]) => key !== "unassigned").map(([key, clips]) => {
         const clip = clips[0];
         return [key, clip.channel_name || clip.channel_handle || "Canal", clip.channel_platform, clip.channel_avatar];
     });
@@ -1371,14 +1383,14 @@ function renderCapturedChannelFilters(groups) {
         const scrollLeft = container.scrollLeft;
         container.dataset.renderKey = renderKey;
         container.replaceChildren();
-        for (const [key, name, platform, avatarUrl] of [["", "Todos", null, null], ...entries]) {
+        for (const [key, name, platform, avatarUrl] of entries) {
             const chip = document.createElement("div");
             chip.className = "channel-chip";
             const button = document.createElement("button");
             button.type = "button";
             button.className = "channel-chip-select";
             button.dataset.channelKey = key;
-            button.setAttribute("aria-label", key ? `${name}${platform ? ` · ${platformLabel(platform)}` : ""}` : "Todos os canais");
+            button.setAttribute("aria-label", `${name}${platform ? ` · ${platformLabel(platform)}` : ""}`);
             const label = document.createElement("span");
             label.className = "channel-name";
             label.textContent = name;
@@ -1387,6 +1399,7 @@ function renderCapturedChannelFilters(groups) {
                 state.clipChannelFilters.captured = state.clipChannelFilters.captured === key ? "" : key;
                 clipPreferences.channel = state.clipChannelFilters.captured;
                 saveClipPreferences(clipPreferences);
+                reopenCapturedAccordions();
                 void loadClipLibrary("captured");
             });
             chip.append(button);
@@ -1456,41 +1469,10 @@ function clearClipGroups(container) {
     container.replaceChildren();
 }
 
-function createChannelClipControls(key) {
-    const controls = document.createElement("div");
-    controls.className = "clips-view-controls channel-view-controls";
-    controls.setAttribute("role", "group");
-    controls.setAttribute("aria-label", "Visualização e seleção do canal");
-    for (const [mode, label, icon] of [
-        ["grid", "Grade", "grip"], ["slides", "Slides", "film"],
-        ["slide-grid", "Slides em grade", "table-cells-large"], ["list", "Lista", "list"],
-    ]) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "secondary-button";
-        button.dataset.clipsMode = mode;
-        button.setAttribute("aria-label", label);
-        button.title = label;
-        const symbol = document.createElement("i");
-        symbol.className = `fa-solid fa-${icon}`;
-        symbol.setAttribute("aria-hidden", "true");
-        button.append(symbol);
-        controls.append(button);
-    }
-    const rows = document.createElement("label");
-    rows.dataset.clipsRowsControl = "";
-    rows.append("Linhas ");
-    const select = document.createElement("select");
-    select.dataset.clipsRows = "";
-    for (const value of ["2", "3", "4"]) select.add(new Option(value, value));
-    rows.append(select);
-    controls.append(rows);
-    const selectAll = document.createElement("button");
-    selectAll.type = "button";
-    selectAll.className = "secondary-button";
-    selectAll.dataset.selectChannel = key;
-    controls.append(selectAll);
-    return controls;
+function reopenCapturedAccordions() {
+    document.querySelectorAll("#captured-clips-groups .channel-clips-accordion").forEach((section) => {
+        section.open = true;
+    });
 }
 
 function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
@@ -1508,7 +1490,7 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
     const select = document.querySelector(`#${status}-channel-filter`);
     if (status === "captured" || select) {
         const selected = state.clipChannelFilters[status];
-        state.clipChannelFilters[status] = groups.has(selected) ? selected : "";
+        state.clipChannelFilters[status] = groups.has(selected) && (status !== "captured" || selected !== "unassigned") ? selected : "";
         if (status === "captured" && clipPreferences.channel !== state.clipChannelFilters.captured) {
             clipPreferences.channel = state.clipChannelFilters.captured;
             saveClipPreferences(clipPreferences);
@@ -1561,16 +1543,18 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
             section = document.createElement("details");
             section.className = "clip-channel-group channel-clips-accordion";
             section.dataset.channelKey = key;
-            section.open = !closedChannelAccordions.has(key);
-            section.addEventListener("toggle", () => {
-                if (section.open) closedChannelAccordions.delete(key);
-                else closedChannelAccordions.add(key);
-                document.querySelectorAll(".channel-clips-accordion").forEach((other) => {
-                    if (other !== section && other.dataset.channelKey === key && other.open !== section.open) {
-                        other.open = section.open;
-                    }
+            section.open = status === "captured" || !closedChannelAccordions.has(key);
+            if (status !== "captured") {
+                section.addEventListener("toggle", () => {
+                    if (section.open) closedChannelAccordions.delete(key);
+                    else closedChannelAccordions.add(key);
+                    document.querySelectorAll("#active-clips-groups .channel-clips-accordion, #edited-clips-groups .channel-clips-accordion").forEach((other) => {
+                        if (other !== section && other.dataset.channelKey === key && other.open !== section.open) {
+                            other.open = section.open;
+                        }
+                    });
                 });
-            });
+            }
             const heading = document.createElement("summary");
             heading.className = "clip-channel-heading";
             const wrapper = document.querySelector("#channel-clip-carousel-template").content.firstElementChild.cloneNode(true);
@@ -1578,7 +1562,6 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
             grid.id = `${status}-clips-channel-${key}`;
             wrapper.querySelectorAll(".carousel-button").forEach((button) => button.setAttribute("aria-controls", grid.id));
             section.append(heading);
-            if (status === "captured") section.append(createChannelClipControls(key));
             section.append(wrapper);
             container.append(section);
             registerClipCarousel(wrapper);
@@ -1681,13 +1664,6 @@ function updateBatchControls() {
         selectAll.disabled = visibleCapturedClips.length === 0;
         selectAll.textContent = all ? "Desmarcar Tudo" : "Selecionar Tudo";
     }
-    document.querySelectorAll("[data-select-channel]").forEach((button) => {
-        const clips = visibleCapturedClips.filter((clip) =>
-            (clip.channel_id == null ? "unassigned" : String(clip.channel_id)) === button.dataset.selectChannel);
-        const all = clips.length > 0 && clips.every((clip) => selectedClipIds.has(String(clip.id)));
-        button.disabled = clips.length === 0;
-        button.textContent = all ? "Desmarcar Tudo" : "Selecionar Tudo";
-    });
     const removeSelected = document.querySelector("#clips-delete-selected");
     if (removeSelected) {
         removeSelected.querySelector("span").textContent = `Excluir (${selectedClipIds.size})`;
@@ -1849,7 +1825,7 @@ function updateClipPreferenceControls() {
         button.classList.toggle("is-active", active);
         button.setAttribute("aria-pressed", String(active));
     });
-    document.querySelectorAll("#clips-rows-control, [data-clips-rows-control]").forEach((label) => {
+    document.querySelectorAll("#clips-rows-control").forEach((label) => {
         label.hidden = clipPreferences.mode !== "slide-grid";
         label.querySelector("select").value = String(clipPreferences.rows);
     });
@@ -1864,17 +1840,6 @@ function initializeClipPreferences() {
             saveClipPreferences(clipPreferences);
             updateClipPreferenceControls();
             void loadClipLibrary("captured");
-        }
-        const channel = event.target.closest("[data-select-channel]");
-        if (channel) {
-            const clips = visibleCapturedClips.filter((clip) =>
-                (clip.channel_id == null ? "unassigned" : String(clip.channel_id)) === channel.dataset.selectChannel);
-            const all = clips.every((clip) => selectedClipIds.has(String(clip.id)));
-            clips.forEach((clip) => {
-                if (all) selectedClipIds.delete(String(clip.id));
-                else selectedClipIds.add(String(clip.id));
-            });
-            updateBatchControls();
         }
     });
     document.addEventListener("change", (event) => {
@@ -1892,6 +1857,7 @@ function initializeClipPreferences() {
             clipPreferences[key] = input.value;
             saveClipPreferences(clipPreferences);
             updateClipPreferenceControls();
+            reopenCapturedAccordions();
             void loadClipLibrary("captured");
         });
     }
@@ -2107,6 +2073,7 @@ function initializeStudioForms() {
                 clipPreferences.platform = clipPlatform;
                 clipPreferences.channel = state.clipChannelFilters.captured;
                 saveClipPreferences(clipPreferences);
+                reopenCapturedAccordions();
             }
             void loadClipLibrary(clipStatus, clipPlatform);
         });

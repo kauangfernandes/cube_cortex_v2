@@ -2238,16 +2238,6 @@ h2 {
     font-size: 11px;
 }
 
-.channel-view-controls {
-    padding: 4px 12px 0;
-    margin-bottom: 4px;
-}
-
-.channel-view-controls[hidden],
-.channel-view-controls label[hidden] {
-    display: none;
-}
-
 .clips-view-controls select,
 .clips-filters select,
 .clips-filters input {
@@ -2277,12 +2267,29 @@ h2 {
 
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-card {
     display: grid;
-    grid-template-columns: 140px minmax(0, 1fr);
+    grid-template-columns: 180px minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+    padding: 12px 16px;
+}
+
+#view-captured .clip-carousel[data-clips-layout="list"] .clip-card-media {
+    width: 180px;
+    max-width: 100%;
+    border-radius: 8px;
+}
+
+#view-captured .clip-carousel[data-clips-layout="list"] .clip-select {
+    top: 20px;
+    left: 24px;
 }
 
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-card-body {
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
 }
 
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-card-title,
@@ -2293,7 +2300,23 @@ h2 {
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-open-button,
 #view-captured .clip-carousel[data-clips-layout="list"] .clip-delete-button {
     grid-row: 1 / 3;
-    width: auto;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+}
+
+.clip-list-eye {
+    display: none;
+}
+
+#view-captured .clip-carousel[data-clips-layout="list"] .clip-open-button .fa-circle-info,
+#view-captured .clip-carousel[data-clips-layout="list"] .clip-open-label {
+    display: none;
+}
+
+#view-captured .clip-carousel[data-clips-layout="list"] .clip-list-eye {
+    display: inline-block;
 }
 
 .carousel-navigation[hidden] {
@@ -2302,16 +2325,7 @@ h2 {
 
 @media (max-width: 600px) {
     #view-captured .clip-carousel[data-clips-layout="list"] .clip-card {
-        grid-template-columns: 90px minmax(0, 1fr);
-    }
-
-    #view-captured .clip-carousel[data-clips-layout="list"] .clip-card-body {
-        grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    #view-captured .clip-carousel[data-clips-layout="list"] .clip-open-button,
-    #view-captured .clip-carousel[data-clips-layout="list"] .clip-delete-button {
-        grid-row: auto;
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 
@@ -2361,7 +2375,8 @@ h2 {
 
 .clip-channel-avatars-wrap {
     max-width: 500px;
-    margin-bottom: 22px;
+    width: 100%;
+    margin: 0 auto 22px;
 }
 
 .channel-chips.clip-channel-avatars {
@@ -2397,6 +2412,14 @@ h2 {
 .clip-channel-avatars .channel-chip {
     width: 80px;
     flex: 0 0 80px;
+}
+
+.clip-channel-avatars .channel-chip:first-child {
+    margin-left: auto;
+}
+
+.clip-channel-avatars .channel-chip:last-child {
+    margin-right: auto;
 }
 
 .clip-channel-avatars .channel-name {
