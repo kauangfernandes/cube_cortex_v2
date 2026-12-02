@@ -1331,6 +1331,92 @@ async function loadClipLibrary(status, platform = state.clipPlatformFilters[stat
     }
 }
 
+function renderCapturedChannelFilters(groups) {
+    const container = document.querySelector("#captured-channel-avatars");
+    const entries = [...groups].map(([key, clips]) => {
+        const clip = clips[0];
+        return [key, clip.channel_name || clip.channel_handle || "Canal", clip.channel_platform, clip.channel_avatar];
+    });
+    const renderKey = JSON.stringify(entries);
+    if (container.dataset.renderKey !== renderKey) {
+        const scrollLeft = container.scrollLeft;
+        container.dataset.renderKey = renderKey;
+        container.replaceChildren();
+        for (const [key, name, platform, avatarUrl] of [["", "Todos", null, null], ...entries]) {
+            const chip = document.createElement("div");
+            chip.className = "channel-chip";
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "channel-chip-select";
+            button.dataset.channelKey = key;
+            button.setAttribute("aria-label", key ? `${name}${platform ? ` · ${platformLabel(platform)}` : ""}` : "Todos os canais");
+            const label = document.createElement("span");
+            label.className = "channel-name";
+            label.textContent = name;
+            button.append(createChannelAvatar(name, platform, avatarUrl), label);
+            button.addEventListener("click", () => {
+                state.clipChannelFilters.captured = state.clipChannelFilters.captured === key ? "" : key;
+                void loadClipLibrary("captured");
+            });
+            chip.append(button);
+            container.append(chip);
+        }
+        container.scrollLeft = scrollLeft;
+    }
+    container.querySelectorAll(".channel-chip-select").forEach((button) => {
+        const selected = button.dataset.channelKey === state.clipChannelFilters.captured;
+        button.setAttribute("aria-pressed", String(selected));
+        button.parentElement.classList.toggle("is-selected", selected);
+    });
+    updateCapturedChannelFade(container);
+}
+
+function updateCapturedChannelFade(container) {
+    container.classList.toggle("has-next", container.scrollWidth - container.clientWidth - container.scrollLeft > 1);
+}
+
+function initializeCapturedChannelDrag() {
+    const container = document.querySelector("#captured-channel-avatars");
+    let pointer = null;
+    let suppressClick = false;
+    container.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "mouse" || event.button !== 0) return;
+        suppressClick = false;
+        pointer = { id: event.pointerId, x: event.clientX, scrollLeft: container.scrollLeft, dragging: false };
+    });
+    container.addEventListener("pointermove", (event) => {
+        if (!pointer || event.pointerId !== pointer.id) return;
+        const distance = event.clientX - pointer.x;
+        if (!pointer.dragging && Math.abs(distance) > 5) {
+            pointer.dragging = true;
+            suppressClick = true;
+            container.classList.add("is-dragging");
+            container.setPointerCapture(event.pointerId);
+        }
+        if (pointer.dragging) {
+            container.scrollLeft = pointer.scrollLeft - distance;
+            event.preventDefault();
+        }
+    });
+    const finish = (event) => {
+        if (!pointer || event.pointerId !== pointer.id) return;
+        if (container.hasPointerCapture(event.pointerId)) container.releasePointerCapture(event.pointerId);
+        container.classList.remove("is-dragging");
+        pointer = null;
+    };
+    container.addEventListener("pointerup", finish);
+    container.addEventListener("pointercancel", finish);
+    container.addEventListener("dragstart", (event) => event.preventDefault());
+    container.addEventListener("click", (event) => {
+        if (!suppressClick || event.detail === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        suppressClick = false;
+    }, true);
+    container.addEventListener("scroll", () => updateCapturedChannelFade(container), { passive: true });
+    new ResizeObserver(() => updateCapturedChannelFade(container)).observe(container);
+}
+
 function clearClipGroups(container) {
     container.querySelectorAll(".clip-grid").forEach((grid) => {
         clipCarouselObserver.unobserve(grid);
@@ -1352,20 +1438,25 @@ function renderClipGroups(status, clips, emptyMessage = "", isError = false) {
         groups.get(key).push(clip);
     }
     const select = document.querySelector(`#${status}-channel-filter`);
-    if (select) {
+    if (status === "captured" || select) {
         const selected = state.clipChannelFilters[status];
+        state.clipChannelFilters[status] = groups.has(selected) ? selected : "";
+    }
+    if (status === "captured") {
+        renderCapturedChannelFilters(groups);
+    } else if (select) {
         select.replaceChildren(new Option("Todos os canais", ""));
         for (const [key, items] of groups) {
             const clip = items[0];
             const name = clip.channel_name || clip.channel_handle || "Canal";
             select.add(new Option(clip.channel_platform ? `${name} · ${platformLabel(clip.channel_platform)}` : name, key));
         }
-        state.clipChannelFilters[status] = groups.has(selected) ? selected : "";
         select.value = state.clipChannelFilters[status];
     }
 
     const container = document.querySelector(`#${status}-clips-groups`);
-    const visible = [...groups].filter(([key]) => !select || !select.value || select.value === key);
+    const channelFilter = state.clipChannelFilters[status];
+    const visible = [...groups].filter(([key]) => !channelFilter || channelFilter === key);
     const visibleKeys = new Set(visible.map(([key]) => key));
     container.querySelectorAll(".clip-channel-group").forEach((section) => {
         if (visibleKeys.has(section.dataset.channelKey)) return;
@@ -1755,6 +1846,7 @@ function initializeStudioForms() {
                     filter.classList.toggle("is-active", active);
                     filter.setAttribute("aria-pressed", String(active));
                 });
+            if (clipStatus === "captured" && !clipPlatform) state.clipChannelFilters.captured = "";
             void loadClipLibrary(clipStatus, clipPlatform);
         });
     });
@@ -1841,6 +1933,7 @@ async function initializeRecentChannels() {
 
 initializeClipCarousels();
 initializeFeedAccordions();
+initializeCapturedChannelDrag();
 document.querySelector("#channel-delete-confirm").addEventListener("click", () => void removeRecentChannel());
 document.querySelector("#channel-delete-cancel").addEventListener("click", () => document.querySelector("#channel-delete-modal").close());
 document.querySelector("#channel-delete-modal").addEventListener("cancel", (event) => {

@@ -2252,6 +2252,53 @@ h2 {
     color: var(--text);
 }
 
+.clip-channel-avatars-wrap {
+    max-width: 500px;
+    margin-bottom: 22px;
+}
+
+.channel-chips.clip-channel-avatars {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 4px 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+    cursor: grab;
+    user-select: none;
+}
+
+.clip-channel-avatars::-webkit-scrollbar {
+    display: none;
+}
+
+.clip-channel-avatars.has-next {
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+
+.clip-channel-avatars.is-dragging {
+    scroll-behavior: auto;
+    cursor: grabbing;
+}
+
+.clip-channel-avatars.is-dragging .channel-chip-select {
+    cursor: grabbing;
+}
+
+.clip-channel-avatars .channel-chip {
+    width: 80px;
+    flex: 0 0 80px;
+}
+
+.clip-channel-avatars .channel-name {
+    max-width: 80px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .clip-channel-groups {
     display: grid;
     gap: 28px;

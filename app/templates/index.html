@@ -377,11 +377,9 @@
                     <button class="clip-platform-filter" data-clip-status="captured" data-clip-platform="instagram" type="button" aria-pressed="false"><i class="fa-brands fa-instagram pf-instagram" aria-hidden="true"></i> Instagram</button>
                     <button class="clip-platform-filter" data-clip-status="captured" data-clip-platform="kick" type="button" aria-pressed="false"><i class="fa-brands fa-kickstarter pf-kick" aria-hidden="true"></i> Kick</button>
                 </div>
-                <label class="clip-channel-filter">Canal
-                    <select id="captured-channel-filter" data-channel-filter="captured">
-                        <option value="">Todos os canais</option>
-                    </select>
-                </label>
+                <div class="clip-channel-avatars-wrap">
+                    <div class="channel-chips clip-channel-avatars" id="captured-channel-avatars" role="group" aria-label="Filtrar clipes capturados por canal" tabindex="0"></div>
+                </div>
                 <div class="clip-batch-actions">
                     <button class="secondary-button" type="button" data-analyze-selected disabled>Analisar Selecionados (0)</button>
                     <button class="secondary-button" type="button" data-analyze-pending>Analisar Pendentes em Fila</button>
