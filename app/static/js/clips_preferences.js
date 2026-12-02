@@ -1,7 +1,13 @@
 const COOKIE_NAME = "cube_cortex_clips_prefs";
 export const defaultClipPreferences = () => ({
-    mode: "grid", rows: 2, score: "", date: "", specificDate: "", platform: "", channel: "", streamer: "",
+    mode: "grid", rows: 2, score: "all", date: "", specificDate: "", platform: "", channel: "", streamer: "",
 });
+
+function normalizeScoreFilter(value) {
+    if (["6", "7", "8", "9"].includes(value)) return `gte_${value}`;
+    return ["all", "gte_9", "gte_8", "gte_7", "gte_6", "gte_5", "lte_6", "lte_5", "lte_4"].includes(value)
+        ? value : "all";
+}
 
 export function readClipPreferences(cookie) {
     const defaults = defaultClipPreferences();
@@ -13,7 +19,7 @@ export function readClipPreferences(cookie) {
         return {
             mode: ["grid", "slides", "slide-grid", "list"].includes(saved.mode) ? saved.mode : defaults.mode,
             rows: [2, 3, 4].includes(saved.rows) ? saved.rows : defaults.rows,
-            score: ["", "6", "7", "8", "9"].includes(saved.score) ? saved.score : "",
+            score: normalizeScoreFilter(saved.score),
             date: ["", "today", "week", "specific"].includes(saved.date) ? saved.date : "",
             specificDate: typeof saved.specificDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(saved.specificDate) ? saved.specificDate : "",
             platform: ["", "youtube", "tiktok", "twitch", "instagram", "kick"].includes(saved.platform) ? saved.platform : "",
@@ -31,8 +37,16 @@ export function saveClipPreferences(prefs) {
 }
 
 export function matchesClipFilters(clip, prefs, now = new Date()) {
-    if (prefs.score && (clip.viral_score == null || !Number.isFinite(Number(clip.viral_score))
-        || Number(clip.viral_score) < Number(prefs.score) || Number(clip.viral_score) > 10)) return false;
+    const filter = normalizeScoreFilter(prefs.score);
+    if (filter !== "all") {
+        const score = clip.viral_score;
+        if (score == null || (typeof score !== "number" && (typeof score !== "string" || !score.trim()))) return false;
+        const value = Number(score);
+        const analyzed = value > 0 || Boolean(clip.score_breakdown) || Boolean(String(clip.ai_summary || "").trim());
+        if (!Number.isFinite(value) || value < 0 || value > 10 || !analyzed) return false;
+        const [operator, threshold] = filter.split("_");
+        if (operator === "gte" ? value < Number(threshold) : value > Number(threshold)) return false;
+    }
     if (prefs.streamer && !`${clip.channel_name || ""} ${clip.channel_handle || ""}`.toLocaleLowerCase().includes(prefs.streamer.trim().toLocaleLowerCase())) return false;
     if (prefs.date) {
         const day = typeof clip.created_at === "string" ? clip.created_at.slice(0, 10) : "";

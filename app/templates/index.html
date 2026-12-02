@@ -378,7 +378,7 @@
                     <button class="secondary-button" type="button" id="clips-filter-toggle" aria-expanded="false" aria-controls="clips-filters"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filtros</button>
                 </div>
                 <div class="clips-filters" id="clips-filters" hidden>
-                    <label>Pontuação mínima <select id="clips-score"><option value="">Todos</option><option value="6">6+</option><option value="7">7+</option><option value="8">8+</option><option value="9">9+</option></select></label>
+                    <label>Pontuação <select id="clips-score"><option value="all">Todos</option><option value="gte_9">9+</option><option value="gte_8">8+</option><option value="gte_7">7+</option><option value="gte_6">6+</option><option value="gte_5">5+</option><option value="lte_6">&lt;= 6</option><option value="lte_5">&lt;= 5</option><option value="lte_4">&lt;= 4</option></select></label>
                     <label>Data <select id="clips-date"><option value="">Todos</option><option value="today">Hoje</option><option value="week">Últimos 7 dias</option><option value="specific">Data específica</option></select></label>
                     <label id="clips-specific-date-control" hidden>Data específica <input id="clips-specific-date" type="date"></label>
                     <label>Streamer <input id="clips-streamer" type="search" placeholder="Nome do streamer"></label>
@@ -424,7 +424,7 @@
                     <button class="secondary-button" type="button" data-filter-toggle="editor-filters" aria-expanded="false" aria-controls="editor-filters"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filtros</button>
                 </div>
                 <div class="clips-filters" id="editor-filters" hidden>
-                    <label>Pontuação mínima <select data-clip-preference="score"><option value="">Todos</option><option value="6">6+</option><option value="7">7+</option><option value="8">8+</option><option value="9">9+</option></select></label>
+                    <label>Pontuação <select data-clip-preference="score"><option value="all">Todos</option><option value="gte_9">9+</option><option value="gte_8">8+</option><option value="gte_7">7+</option><option value="gte_6">6+</option><option value="gte_5">5+</option><option value="lte_6">&lt;= 6</option><option value="lte_5">&lt;= 5</option><option value="lte_4">&lt;= 4</option></select></label>
                     <label>Data <select data-clip-preference="date"><option value="">Todos</option><option value="today">Hoje</option><option value="week">Últimos 7 dias</option><option value="specific">Data específica</option></select></label>
                     <label data-specific-date-control hidden>Data específica <input data-clip-preference="specificDate" type="date"></label>
                     <label>Streamer <input data-clip-preference="streamer" type="search" placeholder="Nome do streamer"></label>

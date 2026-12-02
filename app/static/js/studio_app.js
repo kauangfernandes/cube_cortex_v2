@@ -987,7 +987,7 @@ function openClipInEditor(clip, { applyTrim = false } = {}) {
         filtersChanged = true;
     }
     if (!matchesClipFilters(clip, clipPreferences)) {
-        Object.assign(clipPreferences, { score: "", date: "", specificDate: "", streamer: "" });
+        Object.assign(clipPreferences, { score: "all", date: "", specificDate: "", streamer: "" });
         filtersChanged = true;
     }
     state.clipChannelFilters.captured = clipPreferences.channel;
