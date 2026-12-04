@@ -629,9 +629,11 @@ function renderRecentChannels() {
         label.textContent = name;
         button.append(avatar, label);
         button.addEventListener("click", () => {
-            document.querySelector("#search-query").value = channel.channel_url || channel.channel_handle;
-            document.querySelector("#search-platform").value = channel.platform === "instagram" ? "instagram" : "";
-            document.querySelector("#search-form").requestSubmit();
+            const query = channel.channel_url || channel.channel_handle;
+            document.querySelector("#search-query").value = query;
+            if (query && query.trim()) {
+                void searchContent(query.trim(), channel.platform === "instagram" ? "instagram" : undefined);
+            }
         });
         const remove = document.createElement("button");
         remove.type = "button";
@@ -752,7 +754,7 @@ async function removeRecentChannel() {
     }
 }
 
-async function searchContent(query) {
+async function searchContent(query, platform) {
     if (streamMutation) return;
     streamMutation = true;
     streamStatusRevision += 1;
@@ -770,7 +772,7 @@ async function searchContent(query) {
     try {
         const data = await requestJson("/api/studio/search", {
             method: "POST",
-            body: JSON.stringify({ query, platform: document.querySelector("#search-platform").value }),
+            body: JSON.stringify({ query, platform }),
         });
         if (data.context.is_live) {
             state.viewingExternal = false;
