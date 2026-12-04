@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from app.database import DatabaseManager
+from app.providers.instagram_provider import InstagramProvider
 from app.services.ai_manager import AIManager
 from config import (
     CHUNKS_DIR, CLIPS_EDITED_DIR, CLIPS_RAW_DIR, MAX_VOD_DURATION_BEFORE_SPLIT,
@@ -292,25 +293,24 @@ class VideoEngine:
         safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "_", title.strip()).strip("_") or "clip"
         output_path = CLIPS_RAW_DIR / f"{safe_title[:60]}_{uuid.uuid4().hex[:8]}.mp4"
         duration = end_sec - start_sec
-
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-ss",
-                str(start_sec),
-                "-i",
-                source_url,
-                "-t",
-                str(duration),
-                "-c",
-                "copy",
-                str(output_path),
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        instagram = False
+        if channel_id is not None:
+            with DatabaseManager() as connection:
+                channel = connection.execute("SELECT platform FROM channels WHERE id = ?", (channel_id,)).fetchone()
+                instagram = channel is not None and channel["platform"] == "instagram"
+        codecs = (["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"]
+                  if instagram else ["-c", "copy"])
+        provider = InstagramProvider()
+        if instagram and provider.can_handle(source_url):
+            provider.baixar_midia(source_url, output_path, start_sec, duration)
+        else:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-ss", str(start_sec), "-i", source_url,
+                    "-t", str(duration), *codecs, str(output_path),
+                ],
+                check=True, capture_output=True, text=True,
+            )
 
         try:
             viral_score = AIManager().score_clip(output_path, duration)

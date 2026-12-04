@@ -630,6 +630,7 @@ function renderRecentChannels() {
         button.append(avatar, label);
         button.addEventListener("click", () => {
             document.querySelector("#search-query").value = channel.channel_url || channel.channel_handle;
+            document.querySelector("#search-platform").value = channel.platform === "instagram" ? "instagram" : "";
             document.querySelector("#search-form").requestSubmit();
         });
         const remove = document.createElement("button");
@@ -756,6 +757,9 @@ async function searchContent(query) {
     streamMutation = true;
     streamStatusRevision += 1;
     const feedback = document.querySelector("#search-feedback");
+    const recent = document.querySelector("#instagram-recent");
+    recent.replaceChildren();
+    recent.hidden = true;
     feedback.className = "inline-feedback";
     feedback.textContent = "Resolvendo canal e fonte de mídia…";
     const platformBadge = document.querySelector("#search-platform-badge");
@@ -766,7 +770,7 @@ async function searchContent(query) {
     try {
         const data = await requestJson("/api/studio/search", {
             method: "POST",
-            body: JSON.stringify({ query }),
+            body: JSON.stringify({ query, platform: document.querySelector("#search-platform").value }),
         });
         if (data.context.is_live) {
             state.viewingExternal = false;
@@ -794,7 +798,13 @@ async function searchContent(query) {
         const [badgeText, badgeClass] = platformBadges[data.context.platform] || ["", ""];
         platformBadge.textContent = badgeText;
         platformBadge.classList.add(badgeClass);
-        if (data.context.platform === "kick") {
+        if (data.context.platform === "instagram" || data.context.platform === "ig") {
+            const icon = document.createElement("i");
+            icon.className = "fa-brands fa-instagram";
+            icon.setAttribute("aria-hidden", "true");
+            platformBadge.replaceChildren(icon);
+            platformBadge.setAttribute("aria-label", "Instagram");
+        } else if (data.context.platform === "kick") {
             platformBadge.append(createKickIcon());
             platformBadge.setAttribute("aria-label", "Kick");
         } else {
@@ -807,6 +817,25 @@ async function searchContent(query) {
                 ? "Vídeo carregado. Defina um intervalo para gerar o corte."
                 : "Canal localizado; nenhuma transmissão ativa no momento.";
         feedback.classList.add("is-success");
+        if (data.context.platform === "instagram" && data.context.content_type === "channel") {
+            try {
+                const list = await requestJson(`/api/studio/instagram/videos?query=${encodeURIComponent(query)}`);
+                for (const video of list.videos) {
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.className = "secondary-button";
+                    button.textContent = video.title;
+                    button.addEventListener("click", () => {
+                        document.querySelector("#search-query").value = video.url;
+                        void searchContent(video.url);
+                    });
+                    recent.append(button);
+                }
+                recent.hidden = !list.videos.length;
+            } catch (error) {
+                feedback.textContent = `Canal localizado; não foi possível listar vídeos: ${error.message}`;
+            }
+        }
         recentChannelsRevision += 1;
         state.recentChannels = data.channels.filter((channel) => !pendingChannelDeletions.has(channel.id));
         renderRecentChannels();
@@ -2206,7 +2235,9 @@ function initializeStudioForms() {
             const clip = await requestJson("/api/studio/clip/manual", {
                 method: "POST",
                 body: JSON.stringify({
-                    source_url: state.activeContext.stream_or_video_url,
+                    source_url: state.activeContext.platform === "instagram" && !state.activeContext.is_live
+                        ? state.activeContext.raw_metadata?.webpage_url || state.activeContext.stream_or_video_url
+                        : state.activeContext.stream_or_video_url,
                     source_type: state.activeContext.is_live ? "live" : "vod",
                     title: document.querySelector("#clip-title").value.trim(),
                     start_sec: start,

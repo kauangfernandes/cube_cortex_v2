@@ -61,7 +61,8 @@ def is_placeholder_avatar(value: Any) -> bool:
 
 
 def enrich_channel_avatar(
-    metadata: dict[str, Any], domains: set[str], *, is_media: bool = False
+    metadata: dict[str, Any], domains: set[str], *, is_media: bool = False,
+    ydl_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Consulta metadados do perfil quando a imagem da mídia não é um avatar."""
     if not (is_media or metadata.get("duration") or metadata.get("is_live") or metadata.get("live_status") == "is_live"):
@@ -82,6 +83,7 @@ def enrich_channel_avatar(
             "extract_flat": True,
             "playlistend": 1,
             "socket_timeout": 5,
+            **(ydl_options or {}),
         }) as ydl:
             profile = ydl.extract_info(profile_url, download=False) or {}
     except DownloadError as exc:

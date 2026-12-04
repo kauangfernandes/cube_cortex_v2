@@ -7,15 +7,18 @@ import secrets
 import sqlite3
 import threading
 import time
+import tempfile
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 
 from app.database import DatabaseManager
 from app.publishers import PublisherRegistry
 from app.publishers.tiktok_publisher import TikTokAuthError
 from app.publishers.youtube_publisher import YouTubeAuthError, validate_client_secret
+from app.providers.instagram_provider import InstagramProvider
 
 publications_bp = Blueprint("publications", __name__)
 PLATFORMS = ("youtube", "tiktok", "instagram")
@@ -56,6 +59,7 @@ def _serialize_publication(row: sqlite3.Row) -> dict:
         "title": row["title"] or "",
         "caption": row["caption"] or "",
         "hashtags": tags,
+        "thumb_offset": row["thumb_offset"],
         "privacy": row["privacy"],
         "scheduled_at": row["scheduled_at"],
         "status": row["status"],
@@ -138,6 +142,8 @@ def save_account(platform: str) -> tuple[Response, int]:
         elif platform == "tiktok":
             publisher.token_path.unlink(missing_ok=True)
             publisher.app_credentials_file().unlink(missing_ok=True)
+        elif platform == "instagram":
+            publisher.token_path.unlink(missing_ok=True)
         with DatabaseManager() as connection:
             connection.execute(
                 """INSERT INTO social_accounts (platform, status, updated_at)
@@ -148,7 +154,16 @@ def save_account(platform: str) -> tuple[Response, int]:
             )
         return _ok({"platform": platform, "status": "disconnected"})
 
-    stored = {k: v for k, v in credentials.items() if k not in _FILE_CREDENTIAL_KEYS}
+    cookies = credentials.get("cookies_txt")
+    if cookies is not None and (
+        platform != "instagram" or not isinstance(cookies, str)
+        or len(cookies) > 1024 * 1024 or "\x00" in cookies
+        or not any("instagram.com" in line.split("\t")[0].lower()
+                   and len(line.split("\t")) == 7
+                   for line in cookies.splitlines() if not line.startswith("# Netscape"))
+    ):
+        return _error("Cookies inválidos: informe um arquivo Netscape do Instagram.", 400, "invalid_credentials")
+    stored = {k: v for k, v in credentials.items() if k not in _FILE_CREDENTIAL_KEYS and k != "cookies_txt"}
     if not stored and not any(k in credentials for k in _FILE_CREDENTIAL_KEYS):
         with DatabaseManager() as connection:
             stored = _account_credentials(connection, platform)
@@ -176,15 +191,30 @@ def save_account(platform: str) -> tuple[Response, int]:
             except OSError:
                 return _error("Não foi possível salvar as credenciais.", 500, "storage_error")
             stored = {"client_key": key}
-    valid, message = publisher.validate_credentials(stored)
+    try:
+        valid, message = publisher.validate_credentials(stored)
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_credentials")
     if action == "test":
         return _ok(
-            {"valid": valid, "message": message, "authenticated": publisher.is_authenticated(stored)}
+            {"valid": valid or bool(cookies), "message": message, "authenticated": publisher.is_authenticated(stored)}
         )
-    if not valid:
+    if not valid and not cookies:
         return _error(message, 400, "invalid_credentials")
 
-    status = "connected" if publisher.is_authenticated(stored) else "disconnected"
+    if platform == "instagram":
+        try:
+            if valid and stored:
+                token, user_id = publisher._resolve_credentials(stored)
+                publisher.token_path.parent.mkdir(parents=True, exist_ok=True)
+                publisher.token_path.write_text(json.dumps({"access_token": token, "ig_user_id": user_id}), encoding="utf-8")
+                stored = {}
+            if cookies:
+                InstagramProvider.cookies_path.parent.mkdir(parents=True, exist_ok=True)
+                InstagramProvider.cookies_path.write_text(cookies, encoding="utf-8")
+        except OSError:
+            return _error("Não foi possível salvar as credenciais do Instagram.", 500, "storage_error")
+    status = "connected" if valid and publisher.is_authenticated(stored) else "disconnected"
     with DatabaseManager() as connection:
         connection.execute(
             """INSERT INTO social_accounts
@@ -380,6 +410,9 @@ def create_publications() -> tuple[Response, int]:
     except ValueError as exc:
         return _error(str(exc), 400, "invalid_schedule")
     overrides = payload.get("per_platform") if isinstance(payload.get("per_platform"), dict) else {}
+    thumb_offset = payload.get("thumb_offset")
+    if thumb_offset is not None and (isinstance(thumb_offset, bool) or not isinstance(thumb_offset, int) or thumb_offset < 0):
+        return _error("thumb_offset deve ser um inteiro não negativo em milissegundos.", 400, "invalid_thumb_offset")
 
     with DatabaseManager() as connection:
         clip = connection.execute("SELECT * FROM clips WHERE id = ?", (clip_id,)).fetchone()
@@ -407,8 +440,8 @@ def create_publications() -> tuple[Response, int]:
             }.get(platform, "")
             cursor = connection.execute(
                 """INSERT INTO publications
-                       (clip_id, platform, title, caption, hashtags, privacy, scheduled_at, status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (clip_id, platform, title, caption, hashtags, privacy, scheduled_at, status, thumb_offset)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     clip_id,
                     platform,
@@ -418,6 +451,7 @@ def create_publications() -> tuple[Response, int]:
                     privacy,
                     scheduled_at,
                     "scheduled" if scheduled_at else "draft",
+                    thumb_offset if platform == "instagram" else None,
                 ),
             )
             created_ids.append(int(cursor.lastrowid))
@@ -455,6 +489,7 @@ def _run_publication(publication_id: int) -> dict | None:
                 "description": row["caption"] or "",
                 "caption": row["caption"] if row["platform"] == "instagram" else row["title"],
                 "hashtags": tags,
+                "thumb_offset": row["thumb_offset"],
             }
             result = publisher.publish_clip(
                 video_path, metadata, credentials, row["privacy"], None
@@ -490,6 +525,36 @@ def publish_now(publication_id: int) -> tuple[Response, int]:
     if publication is None:
         return _error("Publicação não encontrada.", 404, "publication_not_found")
     return _ok({"publication": publication})
+
+
+@publications_bp.get("/api/publications/<int:publication_id>/manual-package")
+def manual_package(publication_id: int) -> Response | tuple[Response, int]:
+    with DatabaseManager() as connection:
+        row = connection.execute(
+            """SELECT p.platform, p.caption, c.edited_video_path, c.file_path
+               FROM publications p JOIN clips c ON c.id = p.clip_id WHERE p.id = ?""",
+            (publication_id,),
+        ).fetchone()
+    if row is None:
+        return _error("Publicação não encontrada.", 404, "publication_not_found")
+    if row["platform"] != "instagram":
+        return _error("Pacote disponível apenas para Instagram.", 400, "invalid_platform")
+    video_path = _clip_video_path(row)
+    if video_path is None:
+        return _error("O vídeo do clipe não está disponível.", 404, "missing_video")
+    package = tempfile.SpooledTemporaryFile(max_size=4 * 1024 * 1024, mode="w+b")
+    try:
+        with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.write(video_path, "reel" + video_path.suffix.lower())
+            archive.writestr("legenda.txt", row["caption"] or "")
+        package.seek(0)
+        response = send_file(package, mimetype="application/zip", as_attachment=True,
+                             download_name=f"instagram_reel_{publication_id}.zip")
+        response.call_on_close(package.close)
+        return response
+    except (OSError, zipfile.BadZipFile):
+        package.close()
+        return _error("Não foi possível preparar o pacote manual.", 500, "storage_error")
 
 
 @publications_bp.post("/api/publications/<int:publication_id>/open-folder")

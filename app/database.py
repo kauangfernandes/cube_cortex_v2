@@ -121,6 +121,7 @@ def init_db() -> None:
                 title TEXT,
                 caption TEXT,
                 hashtags TEXT,
+                thumb_offset INTEGER,
                 privacy TEXT NOT NULL DEFAULT 'public',
                 scheduled_at TEXT,
                 status TEXT NOT NULL DEFAULT 'draft'
@@ -143,6 +144,8 @@ def init_db() -> None:
         _migrate_channel_platform_support(connection)
         _migrate_channel_crops(connection)
         _migrate_clip_metadata(connection)
+        if "thumb_offset" not in {row["name"] for row in connection.execute("PRAGMA table_info(publications)")}:
+            connection.execute("ALTER TABLE publications ADD COLUMN thumb_offset INTEGER")
 
 
 def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:

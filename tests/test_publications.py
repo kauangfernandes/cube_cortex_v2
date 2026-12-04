@@ -139,6 +139,9 @@ class PublicationRoutesTests(unittest.TestCase):
         token_patcher = patch.object(TikTokPublisher, "token_path", self.root / "tiktok_token.json")
         token_patcher.start()
         self.addCleanup(token_patcher.stop)
+        instagram_patcher = patch.object(InstagramPublisher, "token_path", self.root / "instagram_token.json")
+        instagram_patcher.start()
+        self.addCleanup(instagram_patcher.stop)
 
         patcher = patch.object(
             publications_routes,

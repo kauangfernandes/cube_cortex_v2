@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from app.database import DatabaseManager
 from app.providers.base_provider import MediaContext
+from app.providers.instagram_provider import InstagramProvider
 from app.services.ai_manager import AIManager
 from app.services.chat_analyzer import ChatAnalyzer
 from config import CHUNKS_DIR, CLIPS_RAW_DIR, LIVE_HIGHLIGHT_SCORE_THRESHOLD, THUMBS_DIR
@@ -70,8 +71,11 @@ def resolve_stream(context: MediaContext, stop: threading.Event) -> list[str]:
         raise ValueError("A transmissão não possui URL de origem.")
     if urlparse(source).path.lower().endswith(".m3u8"):
         return [source]
+    cookies = []
+    if context.platform == "instagram" and InstagramProvider.cookies_path.is_file():
+        cookies = ["--cookies", str(InstagramProvider.cookies_path)]
     output = run_capture_command(
-        [sys.executable, "-m", "yt_dlp", "--no-playlist", "--socket-timeout", "15",
+        [sys.executable, "-m", "yt_dlp", "--no-playlist", "--socket-timeout", "15", *cookies,
          "-f", "best[protocol*=m3u8][vcodec^=avc1]/best[protocol*=m3u8]/best/bestvideo+bestaudio",
          "-g", "--", source],
         stop, 60,

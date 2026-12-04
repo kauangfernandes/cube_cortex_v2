@@ -1,5 +1,6 @@
 """Publicador de Reels pela Instagram Graph API."""
 
+import json
 import os
 import re
 import time
@@ -29,6 +30,7 @@ class InstagramPublisher(BasePublisher):
     caption_limit = 2200
     status_check_attempts = 30
     status_check_interval = 2
+    token_path = BASE_DIR / "storage" / "credentials" / "instagram_token.json"
 
     def validate_credentials(self, credentials: dict) -> tuple[bool, str]:
         if not isinstance(credentials, dict):
@@ -55,12 +57,16 @@ class InstagramPublisher(BasePublisher):
         hashtags: list[str] | None = None,
         cover_image: str | None = None,
     ) -> dict:
-        tags = normalize_hashtags(hashtags)
+        requested = normalize_hashtags(hashtags)
+        tags = []
+        for tag in requested:
+            if len(" ".join([*tags, tag])) > self.caption_limit:
+                break
+            tags.append(tag)
         body = "\n\n".join(part.strip() for part in (title, description) if part.strip())
         tags_text = " ".join(tags)
-        caption = truncate(body, self.caption_limit - len(tags_text) - 2) if tags_text else truncate(
-            body, self.caption_limit
-        )
+        room = self.caption_limit - len(tags_text) - 2 if tags_text else self.caption_limit
+        caption = truncate(body, room) if room > 0 else ""
         caption = "\n\n".join(part for part in (caption, tags_text) if part)
         return {
             "title": truncate(title, self.caption_limit),
@@ -68,7 +74,7 @@ class InstagramPublisher(BasePublisher):
             "hashtags": tags,
             "caption": caption,
             "cover_image": cover_image,
-            "warnings": [],
+            "warnings": ["Algumas hashtags foram removidas para caber no limite."] if len(tags) < len(requested) else [],
         }
 
     def publish_clip(
@@ -86,7 +92,10 @@ class InstagramPublisher(BasePublisher):
             return PublishResult(
                 False, self.platform, None, None, f"Modo assistido: {message_missing_env()}"
             )
-        return self.publish(video_path, metadata["caption"], "", [], credentials)
+        return self._publish(
+            video_path, metadata["caption"], "", [], credentials,
+            metadata.get("thumb_offset"),
+        )
 
     def publish(
         self,
@@ -95,6 +104,12 @@ class InstagramPublisher(BasePublisher):
         description: str,
         hashtags: list[str],
         credentials: dict,
+    ) -> PublishResult:
+        return self._publish(video_path, title, description, hashtags, credentials, None)
+
+    def _publish(
+        self, video_path: Path, title: str, description: str, hashtags: list[str],
+        credentials: dict, thumb_offset: int | None,
     ) -> PublishResult:
         valid, message = self.validate_credentials(credentials)
         if not valid:
@@ -117,6 +132,10 @@ class InstagramPublisher(BasePublisher):
                 None,
                 f"A legenda do Instagram excede {self.caption_limit} caracteres.",
             )
+        if thumb_offset is not None and (
+            isinstance(thumb_offset, bool) or not isinstance(thumb_offset, int) or thumb_offset < 0
+        ):
+            return PublishResult(False, self.platform, None, None, "O frame de capa deve ser um inteiro não negativo em milissegundos.")
 
         access_token, user_id = self._resolve_credentials(credentials)
         api_version = os.getenv("IG_GRAPH_API_VERSION", "v27.0")
@@ -138,6 +157,7 @@ class InstagramPublisher(BasePublisher):
                     "media_type": "REELS",
                     "upload_type": "resumable",
                     "caption": caption,
+                    **({"thumb_offset": str(thumb_offset)} if thumb_offset is not None else {}),
                 },
             )
             container_id = container.get("id")
@@ -146,7 +166,7 @@ class InstagramPublisher(BasePublisher):
 
             upload_url = f"{self.upload_base_url}/{api_version}/{container_id}"
             with video_path.open("rb") as media_file:
-                self._request_json(
+                upload = self._request_json(
                     "POST",
                     upload_url,
                     access_token,
@@ -159,6 +179,8 @@ class InstagramPublisher(BasePublisher):
                     data=media_file,
                     use_bearer=False,
                 )
+            if upload.get("success") is not True:
+                raise _InstagramAPIError("O Instagram não confirmou o upload do Reel.")
 
             self._wait_for_container(api_version, container_id, access_token)
             published = self._request_json(
@@ -201,8 +223,16 @@ class InstagramPublisher(BasePublisher):
         """Prefere credenciais salvas na conta; usa o .env como fallback."""
         env_token, env_user = cls._environment_credentials()
         saved = credentials if isinstance(credentials, dict) else {}
-        token = str(saved.get("access_token") or "").strip() or env_token
-        user_id = str(saved.get("ig_user_id") or "").strip() or env_user
+        file_credentials = {}
+        if cls.token_path.is_file():
+            try:
+                file_credentials = json.loads(cls.token_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError("Não foi possível ler instagram_token.json.") from exc
+            if not isinstance(file_credentials, dict):
+                raise ValueError("instagram_token.json deve conter um objeto JSON.")
+        token = str(saved.get("access_token") or file_credentials.get("access_token") or "").strip() or env_token
+        user_id = str(saved.get("ig_user_id") or file_credentials.get("ig_user_id") or "").strip() or env_user
         return token, user_id
 
     @staticmethod

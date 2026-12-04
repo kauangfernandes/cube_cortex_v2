@@ -333,6 +333,7 @@ const AUTH_GUIDES = {
         steps: [
             "No Meta for Developers, conecte uma conta Criador/Business e copie o IG User ID da conta.",
             "Gere um Access Token de longa duração com permissão de publicação e cole abaixo.",
+            "Opcionalmente, cole cookies Netscape do Instagram para captura; sem token, a publicação é manual.",
         ],
         links: [
             ["Portal Meta Developers", "https://developers.facebook.com/"],
@@ -341,6 +342,7 @@ const AUTH_GUIDES = {
         fields: [
             { key: "ig_user_id", label: "IG User ID" },
             { key: "access_token", label: "Access Token de longa duração", secret: true },
+            { key: "cookies_txt", label: "Cookies Netscape (opcional)", textarea: true },
         ],
     },
 };
@@ -571,6 +573,7 @@ function buildPayload(scheduledAt) {
         privacy: $("#pub-privacy").value,
         scheduled_at: scheduledAt || null,
         cover_image: clip?.thumbnail_url || null,
+        thumb_offset: $("#pub-instagram-cover").value === "" ? null : Math.round(Number($("#pub-instagram-cover").value) * 1000),
     };
 }
 
@@ -600,12 +603,25 @@ async function guarded(button, action) {
 
 async function publishNow() {
     const created = await createPublications(null);
+    if (!created.length) return;
     for (const item of created) {
+        if (item.platform === "instagram" && !ui.accounts.instagram?.connected) {
+            downloadInstagramPackage(item.id);
+            api.showToast("Instagram em modo assistido: pacote manual baixado.", "info");
+            continue;
+        }
         const { publication } = await api.requestJson(`/api/publications/${item.id}/publish-now`, { method: "POST" });
         const label = PLATFORMS[publication.platform].label;
         if (publication.status === "published") api.showToast(`${label}: publicado.`);
         else api.showToast(`${label}: ${publication.error_message}`, "info");
     }
+}
+
+function downloadInstagramPackage(id) {
+    const link = document.createElement("a");
+    link.href = `/api/publications/${id}/manual-package`;
+    link.download = "";
+    link.click();
 }
 
 function setScheduleFeedback(message) {
@@ -632,6 +648,9 @@ async function copyAndOpenFolder() {
         .filter(Boolean).join("\n\n");
     await navigator.clipboard.writeText(text);
     const created = await createPublications(null);
+    if (!created.length) return;
+    const instagram = created.find((item) => item.platform === "instagram");
+    if (instagram) downloadInstagramPackage(instagram.id);
     await api.requestJson(`/api/publications/${created[0].id}/open-folder`, { method: "POST" });
     api.showToast("Texto copiado e pasta do vídeo aberta.");
 }

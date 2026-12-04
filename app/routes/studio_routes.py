@@ -16,6 +16,7 @@ from app.database import DatabaseManager
 from app.engines.live_engine import LiveEngine
 from app.engines.video_engine import VideoEngine
 from app.providers import MediaContext, ProviderRegistry
+from app.providers.instagram_provider import InstagramProvider
 from app.providers.base_provider import is_placeholder_avatar
 from app.providers.twitch_hls import TwitchHLSError, TwitchHLSOffline, TwitchHLSResolver, validate_twitch_hls_url
 from app.services.ai_manager import AIManager
@@ -213,7 +214,10 @@ def search_media() -> tuple[Response, int]:
         return _error("A consulta não pode estar vazia.", 400, "invalid_request")
 
     try:
-        context = _provider_registry.resolve(query)
+        platform = payload.get("platform")
+        if platform not in (None, "", "instagram"):
+            return _error("Filtro de plataforma inválido.", 400, "invalid_request")
+        context = _provider_registry.resolve(query, platform="instagram") if platform == "instagram" else _provider_registry.resolve(query)
         with DatabaseManager() as connection:
             channel_id = _save_channel(connection, context)
             channels = _list_channels(connection)
@@ -238,6 +242,30 @@ def search_media() -> tuple[Response, int]:
         return _error(str(exc), 400, "unsupported_query")
     except Exception as exc:
         return _error(f"Não foi possível resolver a mídia: {exc}", 502, "provider_error")
+
+
+@studio_bp.get("/api/studio/instagram/videos")
+def instagram_videos() -> tuple[Response, int]:
+    query = request.args.get("query", "").strip()
+    if not query:
+        return _error("Informe o perfil do Instagram.", 400, "invalid_request")
+    try:
+        videos = []
+        for entry in InstagramProvider().listar_videos_ou_clipes(query):
+            candidate = str(entry.get("webpage_url") or entry.get("url") or "")
+            parsed = urlparse(candidate)
+            if parsed.scheme not in {"http", "https"} or (parsed.hostname or "").lower() not in InstagramProvider._DOMAINS:
+                media_id = str(entry.get("id") or "")
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", media_id):
+                    continue
+                candidate = f"https://www.instagram.com/reel/{media_id}/"
+            videos.append({"url": candidate, "title": str(entry.get("title") or "Reel")[:200]})
+        return jsonify({"status": "ok", "data": {"videos": videos}}), 200
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_request")
+    except Exception:
+        current_app.logger.exception("Falha ao listar vídeos do Instagram")
+        return _error("Não foi possível listar vídeos do Instagram.", 502, "provider_error")
 
 
 @studio_bp.get("/api/studio/channels")
