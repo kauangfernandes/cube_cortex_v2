@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -27,10 +28,20 @@ _revalidation_lock = threading.Lock()
 _storage_lock = threading.RLock()
 _last_revalidation = 0.0
 _revalidation_running = False
+_EMAIL_RE = re.compile(
+    r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
+    r"\.[A-Za-z]{2,63}"
+)
 
 
 class LicenseError(Exception):
     """Falha de configuração, comunicação ou validação de licença."""
+
+
+class InvalidPayerEmail(LicenseError):
+    """E-mail informado para o checkout é inválido."""
 
 
 def hardware_id() -> str:
@@ -110,10 +121,22 @@ def _post(path: str, body: dict) -> dict:
     url = os.getenv("LICENSE_API_URL", "https://cube-cortex-license.vercel.app").rstrip("/")
     try:
         response = requests.post(url + path, json=body, timeout=8)
-        response.raise_for_status()
-        result = response.json()
-    except (requests.RequestException, ValueError) as exc:
+    except requests.RequestException as exc:
         raise LicenseError("Serviço de licença indisponível. Verifique sua conexão e tente novamente.") from exc
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        try:
+            error_result = response.json()
+        except ValueError:
+            error_result = None
+        if isinstance(error_result, dict) and isinstance(error_result.get("error"), str) and error_result["error"].strip():
+            raise LicenseError(error_result["error"]) from exc
+        raise LicenseError(f"Serviço de licença retornou erro HTTP {response.status_code}.") from exc
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise LicenseError("Resposta inválida do serviço de licença.") from exc
     if not isinstance(result, dict):
         raise LicenseError("Resposta inválida do serviço de licença.")
     return result
@@ -161,12 +184,33 @@ def has_feature(feature_name: str) -> bool:
     return feature_name in get_license_status()["features"]
 
 
-def start_pix_checkout() -> dict:
+def _valid_payer_email(value: str) -> bool:
+    local, separator, domain = value.partition("@")
+    return bool(
+        separator and len(value) <= 254 and len(local) <= 64
+        and not local.startswith(".") and not local.endswith(".") and ".." not in local
+        and _EMAIL_RE.fullmatch(value)
+        and domain.rsplit(".", 1)[-1].lower() not in {"local", "localhost", "invalid"}
+    )
+
+
+def start_pix_checkout(payer_email: str | None = None) -> dict:
     secret = os.getenv("LICENSE_SIGNING_SECRET", "").strip()
     if not secret or secret.startswith("-----BEGIN"):
         raise LicenseError("Configure o segredo HMAC LICENSE_SIGNING_SECRET no arquivo .env antes de gerar o Pix.")
+    supplied_email = payer_email.strip() if payer_email else ""
+    email = supplied_email or os.getenv("LICENSE_PAYER_EMAIL", "").strip() or "pagador@cubecortex.app"
+    if not _valid_payer_email(email):
+        if supplied_email:
+            raise InvalidPayerEmail("Informe um e-mail válido para o Pix.")
+        raise LicenseError("Configure um e-mail válido em LICENSE_PAYER_EMAIL no arquivo .env.")
     current_hardware_id = hardware_id()
-    result = _post("/api/checkout/pix", {"hardware_id": current_hardware_id})
+    result = _post("/api/checkout/pix", {
+        "hardware_id": current_hardware_id,
+        "payer_email": email,
+        # Older license API deployments read "email" instead.
+        "email": email,
+    })
     if result.get("licensed") is True:
         _save_response(result, current_hardware_id)
         return {"status": "active", **get_license_status()}

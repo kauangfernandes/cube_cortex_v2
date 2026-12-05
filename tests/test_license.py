@@ -4,6 +4,7 @@ import hmac
 import json
 
 import pytest
+import requests
 
 import app
 from app.routes import publications
@@ -38,6 +39,7 @@ def paid_response():
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("LICENSE_SIGNING_SECRET", SECRET)
+    monkeypatch.delenv("LICENSE_PAYER_EMAIL", raising=False)
     monkeypatch.setattr(license_service, "hardware_id", lambda: HARDWARE)
     monkeypatch.setattr(license_service, "LICENSE_PATH", tmp_path / "license.json")
     monkeypatch.setattr(license_service, "_last_revalidation", license_service.time.monotonic())
@@ -111,9 +113,75 @@ def test_checkout_and_payment_flow(client, monkeypatch):
     assert client.post("/api/license/checkout").get_json()["qr_code"] == "pix"
     assert client.post("/api/license/verify", json={"payment_id": "123"}).get_json()["status"] == "pending"
     assert client.post("/api/license/verify", json={"payment_id": "123"}).get_json()["status"] == "active"
-    assert calls[0] == ("/api/checkout/pix", {"hardware_id": HARDWARE})
+    assert calls[0] == ("/api/checkout/pix", {
+        "hardware_id": HARDWARE, "payer_email": "pagador@cubecortex.app", "email": "pagador@cubecortex.app",
+    })
     assert calls[2][1]["payment_id"] == "123"
     assert client.get("/api/license/status").get_json()["plan"] == "pro"
+
+
+@pytest.mark.parametrize(("provided", "configured", "expected"), [
+    ("  pessoa@example.com  ", "config@example.com", "pessoa@example.com"),
+    ("", " config@example.com ", "config@example.com"),
+    (None, "", "pagador@cubecortex.app"),
+])
+def test_checkout_email_precedence(client, monkeypatch, provided, configured, expected):
+    monkeypatch.setenv("LICENSE_PAYER_EMAIL", configured)
+    calls = []
+    monkeypatch.setattr(license_service, "_post", lambda path, body: calls.append((path, body)) or paid_response())
+    response = client.post("/api/license/checkout", json={"payer_email": provided})
+    assert response.status_code == 200
+    assert calls == [("/api/checkout/pix", {
+        "hardware_id": HARDWARE, "payer_email": expected, "email": expected,
+    })]
+
+
+@pytest.mark.parametrize("email", ["invalido", "a@invalid.local", "a..b@example.com", 123, ["a@example.com"]])
+def test_checkout_rejects_invalid_email(client, monkeypatch, email):
+    calls = []
+    monkeypatch.setattr(license_service, "_post", lambda *args: calls.append(args))
+    response = client.post("/api/license/checkout", json={"payer_email": email})
+    assert response.status_code == 400
+    assert response.get_json()["error"]
+    assert not calls
+
+
+def test_checkout_rejects_invalid_configured_email(client, monkeypatch):
+    monkeypatch.setenv("LICENSE_PAYER_EMAIL", "inválido")
+    response = client.post("/api/license/checkout", json={})
+    assert response.status_code == 502
+    assert "LICENSE_PAYER_EMAIL" in response.get_json()["error"]
+
+
+@pytest.mark.parametrize("remote_status", [400, 502])
+def test_checkout_reports_remote_http_error(client, monkeypatch, remote_status):
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append((_args, _kwargs))
+        response = requests.Response()
+        response.status_code = remote_status
+        response._content = b'{"error":"Detalhe do Mercado Pago"}'
+        return response
+
+    monkeypatch.setattr(license_service.requests, "post", fake_post)
+    response = client.post("/api/license/checkout", json={"payer_email": "pessoa@example.com"})
+    assert response.status_code == 502
+    assert response.get_json()["error"] == "Detalhe do Mercado Pago"
+    assert calls[0][1]["json"]["payer_email"] == "pessoa@example.com"
+    assert calls[0][1]["json"]["email"] == "pessoa@example.com"
+
+
+def test_checkout_http_error_without_json_and_network_failure(client, monkeypatch):
+    response = requests.Response()
+    response.status_code = 502
+    response._content = b"bad gateway"
+    monkeypatch.setattr(license_service.requests, "post", lambda *_args, **_kwargs: response)
+    assert "HTTP 502" in client.post("/api/license/checkout", json={}).get_json()["error"]
+    def offline(*_args, **_kwargs):
+        raise requests.ConnectionError("offline")
+    monkeypatch.setattr(license_service.requests, "post", offline)
+    assert "indisponível" in client.post("/api/license/checkout", json={}).get_json()["error"]
 
 
 def test_existing_key_must_match_signed_machine_license(client, monkeypatch):

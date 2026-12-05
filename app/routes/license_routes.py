@@ -21,8 +21,16 @@ def status():
 
 @license_bp.post("/api/license/checkout")
 def checkout():
+    body = request.get_json(silent=True) if request.get_data(cache=True) else {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "O corpo da requisição deve ser um objeto JSON."}), 400
+    payer_email = body.get("payer_email")
+    if payer_email is not None and not isinstance(payer_email, str):
+        return jsonify({"error": "Informe um e-mail válido para o Pix."}), 400
     try:
-        return jsonify(license_service.start_pix_checkout())
+        return jsonify(license_service.start_pix_checkout(payer_email))
+    except license_service.InvalidPayerEmail as exc:
+        return jsonify({"error": str(exc)}), 400
     except license_service.LicenseError as exc:
         current_app.logger.warning("Checkout: %s", exc)
         return jsonify({"error": str(exc)}), 502

@@ -130,6 +130,11 @@ e cole em `LICENSE_SIGNING_SECRET` o mesmo segredo HMAC configurado no serviço
 de licenciamento. Sem esse segredo, o aplicativo não inicia um pagamento,
 pois não poderia validar a licença recebida. Nunca versione o `.env`.
 O serviço deve estar configurado para assinar com HMAC-SHA256, não Ed25519.
+Informe opcionalmente um e-mail no modal Pix para o pagamento. Se o campo estiver
+vazio, será usado `LICENSE_PAYER_EMAIL` do `.env`, ou `pagador@cubecortex.app`
+quando não configurado. Para usar seu próprio e-mail no pagamento, informe-o no
+modal ou na configuração.
+A API pode reutilizar um Pix pendente, preservando o e-mail original da cobrança.
 
 A licença assinada fica em `storage/license.json`, vinculada ao MachineGuid do
 Windows. Ela funciona offline enquanto sua assinatura e o hardware forem válidos;

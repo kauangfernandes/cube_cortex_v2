@@ -2758,7 +2758,7 @@ h2 {
 .license-modal li { margin: 8px 0; }
 .license-pix { display: grid; gap: 10px; margin: 16px 0; }
 .license-pix img { width: min(220px, 100%); background: white; }
-.license-pix textarea, .license-key-row input {
+.license-pix textarea, .license-key-row input, .license-email input {
     min-width: 0;
     width: 100%;
     padding: 10px;
@@ -2767,6 +2767,7 @@ h2 {
     background: var(--panel-soft);
     color: var(--text);
 }
+.license-email { margin: 16px 0 12px; }
 .license-note { color: var(--muted); font-size: 12px; }
 
 .update-modal {

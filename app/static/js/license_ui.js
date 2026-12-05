@@ -102,7 +102,7 @@ export function initializeLicense() {
         button.disabled = true;
         $("#license-feedback").textContent = "Gerando Pix…";
         try {
-            const result = await request("/api/license/checkout", {});
+            const result = await request("/api/license/checkout", { payer_email: $("#license-email").value.trim() });
             if (result.status === "active") {
                 render(result);
                 stopPolling();
