@@ -213,6 +213,7 @@ class AutoEditorTests(unittest.TestCase):
         worker = LiveWatchWorker()
         stop = threading.Event()
         with patch("app.services.live_watch_worker.DatabaseManager", self.fixture.factory), \
+                patch("app.services.license_service.has_feature", return_value=True), \
                 patch.object(auto_editor.AutoEditorService, "auto_edit_clip", return_value={}) as edit:
             worker._schedule_auto_edit(self.fixture.clip_id, stop)
             self.assertFalse(edit.called)
@@ -221,6 +222,16 @@ class AutoEditorTests(unittest.TestCase):
             worker._schedule_auto_edit(self.fixture.clip_id, stop)
             LiveWatchWorker._auto_edit_queue.join()
             edit.assert_called_once_with(self.fixture.clip_id)
+
+    def test_capture_auto_edit_is_skipped_without_pro(self) -> None:
+        with self.fixture.factory() as connection:
+            connection.execute("UPDATE app_settings SET value = '1' WHERE key = 'auto_edit_on_capture'")
+        with patch("app.services.live_watch_worker.DatabaseManager", self.fixture.factory), \
+                patch("app.services.license_service.has_feature", return_value=False), \
+                patch.object(auto_editor.AutoEditorService, "auto_edit_clip") as edit:
+            self.assertTrue(LiveWatchWorker()._schedule_auto_edit(self.fixture.clip_id, threading.Event()))
+            LiveWatchWorker._auto_edit_queue.join()
+            edit.assert_not_called()
 
     def test_unavailable_ai_dependencies_fall_back_with_warnings(self) -> None:
         with self.fixture.factory() as connection:

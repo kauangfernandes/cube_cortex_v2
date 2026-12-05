@@ -93,7 +93,8 @@ class ClipScoringTests(unittest.TestCase):
         self.assertEqual(result["score_breakdown"]["category"], "Jogada/Clutch")
         self.assertLess(result["score_breakdown"]["semantic_score"], 10)
 
-    def test_chat_snapshot_is_interval_scoped_and_unavailable_if_incomplete(self):
+    @patch.object(ChatAnalyzer, "is_enabled", return_value=True)
+    def test_chat_snapshot_is_interval_scoped_and_unavailable_if_incomplete(self, _enabled):
         analyzer = ChatAnalyzer()
         analyzer._started_at = 100
         analyzer._thread = threading.current_thread()

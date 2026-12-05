@@ -40,6 +40,7 @@
             </nav>
 
             <div class="topbar-actions">
+                <button class="license-plan" id="license-plan" type="button">Plano Gratuito</button>
                 <button class="icon-button header-toggle" id="check-updates" type="button"
                         aria-label="Verificar atualizações" title="Verificar atualizações">
                     <i class="fa-solid fa-rotate" aria-hidden="true"></i>
@@ -677,6 +678,30 @@
         </section>
     </div>
     <div class="toast-region" id="toast-container" role="status" aria-live="polite"></div>
+    <dialog id="license-modal" class="license-modal" aria-labelledby="license-title">
+        <div class="license-heading">
+            <div><span class="license-badge">VITALÍCIO</span><h2 id="license-title">Cube Cortex Pro</h2></div>
+            <button type="button" class="btn-icon-close" id="license-close" aria-label="Fechar">×</button>
+        </div>
+        <p>Um pagamento único para desbloquear:</p>
+        <ul><li>Publicações multiplataforma e agendamento</li><li>Editor completo e thumbnails</li><li>Análise de Chat</li></ul>
+        <button type="button" class="primary-button" id="license-checkout">Gerar Pix</button>
+        <div id="license-pix" class="license-pix" hidden>
+            <p id="license-amount"></p>
+            <img id="license-qr" alt="QR Code Pix">
+            <label for="license-pix-code">Código Pix</label>
+            <textarea id="license-pix-code" readonly rows="3"></textarea>
+            <button type="button" class="secondary-button" id="license-copy">Copiar código Pix</button>
+            <button type="button" class="secondary-button" id="license-verify-payment">Já paguei / Verificar agora</button>
+        </div>
+        <label class="field-label" for="license-key">Já possui uma chave nesta máquina?</label>
+        <div class="license-key-row">
+            <input id="license-key" type="text" placeholder="CCV2-XXXX-XXXX-XXXX" autocomplete="off">
+            <button type="button" class="secondary-button" id="license-verify-key">Verificar chave</button>
+        </div>
+        <p class="license-note">A recuperação por chave funciona somente na máquina original.</p>
+        <p id="license-feedback" class="inline-feedback" role="status" aria-live="polite"></p>
+    </dialog>
     <dialog id="update-modal" class="update-modal" aria-labelledby="update-title">
         <span class="update-badge">Nova versão disponível</span>
         <h2 id="update-title">Atualize o Cube Cortex</h2>

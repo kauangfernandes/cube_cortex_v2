@@ -2,6 +2,7 @@
 
 import html
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -607,6 +608,14 @@ def adapt_copy() -> tuple[Response, int]:
 
 def dispatch_due_publications() -> int:
     """Publica itens agendados cujo horário já passou; retorna quantos foram enviados."""
+    from app.services.license_service import LicenseError, has_feature
+
+    try:
+        if not has_feature("publisher"):
+            return 0
+    except LicenseError:
+        logging.getLogger(__name__).exception("Não foi possível verificar a licença de publicação.")
+        return 0
     with DatabaseManager() as connection:
         due = [
             int(row["id"])
@@ -618,8 +627,13 @@ def dispatch_due_publications() -> int:
     sent = 0
     for publication_id in due:
         try:
+            if not has_feature("publisher"):
+                break
             if _run_publication(publication_id) is not None:
                 sent += 1
+        except LicenseError:
+            logging.getLogger(__name__).exception("Não foi possível verificar a licença de publicação.")
+            break
         except RuntimeError:
             continue
     return sent

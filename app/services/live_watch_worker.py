@@ -26,6 +26,16 @@ from config import CHUNKS_DIR, CLIPS_RAW_DIR, LIVE_HIGHLIGHT_SCORE_THRESHOLD, TH
 
 logger = logging.getLogger(__name__)
 
+
+def _can_auto_edit() -> bool:
+    from app.services.license_service import LicenseError, has_feature
+
+    try:
+        return has_feature("editor")
+    except LicenseError:
+        logger.exception("Não foi possível verificar a licença de autoedição.")
+        return False
+
 MIN_CLIP_DURATION = 15
 MAX_CLIP_DURATION = 45
 LIVE_BUFFER_DURATION = 45
@@ -298,7 +308,7 @@ class LiveWatchWorker:
                 clip = connection.execute("SELECT frame_areas_json FROM clips WHERE id = ?", (clip_id,)).fetchone()
                 frame_areas = clip["frame_areas_json"] if clip else None
                 gameplay = bool(frame_areas)
-                auto_edit = bool(row and row["value"] == "1")
+                auto_edit = bool(row and row["value"] == "1") and _can_auto_edit()
                 job_id = uuid.uuid4().hex if gameplay else None
                 if gameplay:
                     connection.execute(
@@ -349,7 +359,7 @@ class LiveWatchWorker:
                         )
                         if not result.rowcount:
                             continue
-                if auto_edit:
+                if auto_edit and _can_auto_edit():
                     if gameplay:
                         AutoEditorService().auto_edit_clip(clip_id, expected_gameplay_job_id=job_id)
                     else:

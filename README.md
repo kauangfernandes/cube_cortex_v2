@@ -85,7 +85,8 @@ python run.py
 ```
 
 Abra `http://127.0.0.1:5000` no navegador. Edite `.env` somente se precisar
-configurar a integração do Instagram; deixe os campos vazios caso não a utilize.
+configurar a integração do Instagram ou o licenciamento; deixe os campos do
+Instagram vazios caso não a utilize.
 Em outros sistemas, crie o ambiente com `python3 -m venv .venv` e ative-o com
 `source .venv/bin/activate`.
 
@@ -117,6 +118,31 @@ sido atualizado. No ambiente Python do aplicativo, execute
 `python -m pip install -r requirements.txt` e reinicie o servidor manualmente.
 Sem Git, remoto compatível ou conexão, a verificação automática não interrompe
 o uso do estúdio.
+
+### Licença vitalícia Pro
+
+Captura, detecção de cortes, transcrição, visualização e exportação local
+continuam gratuitas. Publicações e agendamento, editor e thumbnails, e análise
+de chat exigem uma licença Pro. O Pix é gerado na interface pelo botão de plano.
+
+Em `.env`, configure `LICENSE_API_URL` (padrão de produção no `.env.example`)
+e cole em `LICENSE_SIGNING_SECRET` o mesmo segredo HMAC configurado no serviço
+de licenciamento. Sem esse segredo, o aplicativo não inicia um pagamento,
+pois não poderia validar a licença recebida. Nunca versione o `.env`.
+O serviço deve estar configurado para assinar com HMAC-SHA256, não Ed25519.
+
+A licença assinada fica em `storage/license.json`, vinculada ao MachineGuid do
+Windows. Ela funciona offline enquanto sua assinatura e o hardware forem válidos;
+uma revalidação em segundo plano ocorre ao consultar o plano, no máximo a cada
+seis horas. O serviço atual consulta pagamentos por hardware, não por ID de
+pagamento, e a chave existente só pode ser recuperada na máquina original.
+Trocas de máquina ou reinstalações que alterem o MachineGuid exigem suporte
+externo; não há transferência automática.
+
+**Limitação de segurança:** HMAC usa o mesmo segredo para assinar e verificar.
+Quem tiver acesso ao `.env` do cliente pode obter o segredo e forjar licenças,
+inclusive de outros clientes. Para distribuição pública segura, migre o servidor
+e o cliente para assinaturas assimétricas com chave privada somente no servidor.
 
 ### IA Local Opcional (Ollama)
 

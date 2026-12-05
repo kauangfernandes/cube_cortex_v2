@@ -11,6 +11,7 @@ import { renderTopClips } from "./top_clips.js";
 import { filterLibraryClips, matchesClipFilters, readClipPreferences, saveClipPreferences } from "./clips_preferences.js";
 import { initializeGameplayCapture } from "./gameplay_capture_ui.js";
 import { initializeUpdateUI } from "./update_ui.js";
+import { initializeLicense, requireFeature } from "./license_ui.js";
 
 const clipPreferences = readClipPreferences(document.cookie);
 
@@ -272,6 +273,8 @@ async function requestJson(url, options = {}) {
 }
 
 function setView(viewName) {
+    if (viewName === "edited" && !requireFeature("editor")) return false;
+    if (viewName === "connections" && !requireFeature("publisher")) return false;
     document.querySelectorAll("[data-view]").forEach((panel) => {
         const isActive = panel.dataset.view === viewName;
         panel.hidden = !isActive;
@@ -290,6 +293,7 @@ function setView(viewName) {
     if (viewName === "connections") {
         void refreshPublications();
     }
+    return true;
 }
 
 function closeMobileMenu() {
@@ -1050,6 +1054,7 @@ function videoEditorOptions(clip) {
 }
 
 function openClipInEditor(clip, { applyTrim = false } = {}) {
+    if (!requireFeature("editor")) return;
     if (!clip.file_url) {
         showToast("Este clipe não possui vídeo disponível para edição.", "error");
         return;
@@ -1341,6 +1346,7 @@ function renderClipDetails(clip) {
         editVideo.textContent = "Editar vídeo";
         editVideo.disabled = !clip.file_url;
         editVideo.addEventListener("click", () => {
+            if (!requireFeature("editor")) return;
             const options = videoEditorOptions(clip);
             closeClipDetails();
             const overlay = document.createElement("div");
@@ -1390,6 +1396,7 @@ function renderClipDetails(clip) {
         composeGameplay.textContent = "Ajustar e gerar Gameplay";
         composeGameplay.disabled = !clip.media?.original_video;
         composeGameplay.addEventListener("click", () => {
+            if (!requireFeature("editor")) return;
             closeClipDetails();
             try {
                 gameplayPreEditor.open({
@@ -1421,6 +1428,7 @@ function renderClipDetails(clip) {
         autoEdit.disabled = !clip.file_url || pendingAutoEdits.has(String(clip.id));
         if (pendingAutoEdits.has(String(clip.id))) autoEdit.querySelector("span").textContent = "Autoeditando…";
         autoEdit.addEventListener("click", async () => {
+            if (!requireFeature("editor")) return;
             const id = String(clip.id);
             if (pendingAutoEdits.has(id)) return;
             pendingAutoEdits.add(id);
@@ -1455,6 +1463,7 @@ function renderClipDetails(clip) {
         editImage.textContent = clip.file_url ? "Editar Thumbnail (com Frame)" : "Editar thumbnail";
         editImage.disabled = !clip.file_url && !clip.thumbnail_url;
         const openImageEditor = async (blank) => {
+            if (!requireFeature("editor")) return;
             try {
                 const player = media.querySelector("video");
                 const imageUrl = blank ? null : clip.file_url
@@ -2501,6 +2510,7 @@ document.querySelector("#stream-layout-toggle").addEventListener("click", () => 
     renderStreamPlayers();
     renderStreamChips();
 });
+initializeLicense();
 initializeNavigation();
 initializePublications({ requestJson, showToast, setView });
 initializeStudioForms();

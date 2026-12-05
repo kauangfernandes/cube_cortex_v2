@@ -13,6 +13,7 @@ from app.services.chat_analyzer import ChatAnalyzer
 from app.services.hashtag_analyzer import HashtagAnalyzer
 from app.services.resource_monitor import ResourceMonitor
 from app.services.update_service import UpdateError, UpdateService
+from app.services import license_service
 
 services_bp = Blueprint("services", __name__)
 _resource_monitor = ResourceMonitor()
@@ -67,8 +68,8 @@ def get_resources() -> tuple[Response, int]:
                     "suggested_auto_profile": auto_profile,
                     "profile_config": _resource_monitor.get_profile_config(active_profile),
                     "ai_enabled": _get_setting("ai_enabled", "0") == "1",
-                    "auto_edit_on_capture": _get_setting("auto_edit_on_capture", "0") == "1",
-                    "chat_analysis_enabled": _get_setting("chat_analysis_enabled", "0") == "1",
+                    "auto_edit_on_capture": _get_setting("auto_edit_on_capture", "0") == "1" and license_service.has_feature("editor"),
+                    "chat_analysis_enabled": _chat_analyzer.is_enabled(),
                     "instance_id": _update_service.instance_id,
                 },
             }

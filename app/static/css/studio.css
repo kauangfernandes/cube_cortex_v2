@@ -2712,6 +2712,63 @@ h2 {
     line-height: 1.5;
 }
 
+.license-plan {
+    border: 1px solid rgba(0, 229, 255, 0.3);
+    border-radius: 999px;
+    background: var(--cyan-soft);
+    color: var(--cyan);
+    padding: 8px 12px;
+    white-space: nowrap;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.license-pro-badge {
+    margin-left: 5px;
+    color: #c69cff;
+    font-size: 9px;
+    font-weight: 700;
+}
+
+.license-modal {
+    width: min(520px, calc(100% - 32px));
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 26px;
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    background: #111621;
+    color: var(--text);
+}
+
+.license-modal::backdrop {
+    background: rgba(3, 5, 9, 0.82);
+    backdrop-filter: blur(9px);
+}
+
+.license-heading, .license-key-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.license-heading h2 { margin: 10px 0; }
+.license-badge { color: var(--cyan); font-size: 12px; font-weight: 700; }
+.license-modal li { margin: 8px 0; }
+.license-pix { display: grid; gap: 10px; margin: 16px 0; }
+.license-pix img { width: min(220px, 100%); background: white; }
+.license-pix textarea, .license-key-row input {
+    min-width: 0;
+    width: 100%;
+    padding: 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--panel-soft);
+    color: var(--text);
+}
+.license-note { color: var(--muted); font-size: 12px; }
+
 .update-modal {
     width: min(520px, calc(100% - 32px));
     max-height: 90vh;
