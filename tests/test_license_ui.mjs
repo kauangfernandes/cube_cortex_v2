@@ -11,6 +11,8 @@ test("Pix verifica a cada cinco segundos e libera recursos após confirmação",
         "license-plan", "license-modal", "license-close", "license-checkout",
         "license-feedback", "license-pix", "license-pix-code", "license-qr",
         "license-amount", "license-copy", "license-verify-payment", "license-verify-key", "license-key", "license-email",
+        "license-terms-accept", "license-checkout-control", "license-terms-feedback",
+        "terms-open", "terms-modal", "terms-close",
     ]) {
         elements.set(`#${id}`, {
             listeners: {}, open: false, value: "", hidden: false,
@@ -28,9 +30,11 @@ test("Pix verifica a cada cinco segundos e libera recursos após confirmação",
         clearInterval(id) { timers.delete(id); },
     };
     let checkoutError = true;
+    let finishCheckout;
     globalThis.fetch = async (url, options) => {
         calls.push({ url, options });
         if (url.endsWith("/checkout") && checkoutError) {
+            await new Promise((resolve) => { finishCheckout = resolve; });
             return { ok: false, json: async () => ({ error: "Detalhe do Mercado Pago" }) };
         }
         const data = url.endsWith("/status")
@@ -45,13 +49,43 @@ test("Pix verifica a cada cinco segundos e libera recursos após confirmação",
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(requireFeature("publisher"), false);
     const checkout = elements.get("#license-checkout");
+    const terms = elements.get("#license-terms-accept");
+    const control = elements.get("#license-checkout-control");
+    const termsFeedback = elements.get("#license-terms-feedback");
+    assert.equal(checkout.disabled, true);
+    control.listeners.click();
+    assert.equal(termsFeedback.textContent, "Aceite os termos antes de gerar o Pix.");
+    termsFeedback.textContent = "";
+    let prevented = false;
+    control.listeners.keydown({ key: "Enter", preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(termsFeedback.textContent, "Aceite os termos antes de gerar o Pix.");
+    await checkout.listeners.click();
+    assert.equal(calls.some((call) => call.url.endsWith("/checkout")), false);
+    elements.get("#terms-open").listeners.click();
+    assert.equal(elements.get("#terms-modal").open, true);
+    elements.get("#terms-close").listeners.click();
+    assert.equal(elements.get("#terms-modal").open, false);
+    terms.checked = true;
+    terms.listeners.change();
+    assert.equal(checkout.disabled, false);
+    assert.equal(termsFeedback.textContent, "");
     elements.get("#license-email").value = " pessoa@example.com ";
-    await checkout.listeners.click({ currentTarget: checkout });
+    const pending = checkout.listeners.click();
     assert.deepEqual(JSON.parse(calls.at(-1).options.body), { payer_email: "pessoa@example.com" });
+    assert.equal(checkout.disabled, true);
+    terms.checked = false;
+    terms.listeners.change();
+    finishCheckout();
+    await pending;
+    assert.equal(checkout.disabled, true);
     assert.equal(elements.get("#license-feedback").textContent, "Detalhe do Mercado Pago");
+    terms.checked = true;
+    terms.listeners.change();
+    assert.equal(checkout.disabled, false);
     checkoutError = false;
     elements.get("#license-email").value = "";
-    await checkout.listeners.click({ currentTarget: checkout });
+    await checkout.listeners.click();
     assert.deepEqual(JSON.parse(calls.at(-1).options.body), { payer_email: "" });
     assert.equal(elements.get("#license-pix-code").value, "pix");
     assert.equal(elements.get("#license-qr").src, "data:image/png;base64,aW1n");

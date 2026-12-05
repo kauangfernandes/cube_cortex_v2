@@ -195,6 +195,14 @@ Nunca compartilhe `.env`, tokens, cookies, certificados ou bancos locais.
 O `.gitignore` não remove arquivos que já tenham sido rastreados ou apareçam
 no histórico: revise o índice e os commits antes de publicar o repositório.
 
+## Termos e apoio
+
+Os termos de uso e a isenção de responsabilidade estão disponíveis no rodapé
+do aplicativo e na página `/terms`. Para gerar um Pix do Cube Cortex Pro, é
+necessário aceitar o aviso sobre a ausência de garantias e a contribuição de
+apoio ao desenvolvimento, com desbloqueio vitalício e sem reembolso,
+observados os direitos previstos na legislação aplicável.
+
 ## Testes
 
 Com o ambiente virtual ativado, instale o executor de testes e execute a suíte:

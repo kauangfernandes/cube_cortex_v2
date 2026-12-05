@@ -97,9 +97,40 @@ export function initializeLicense() {
     $("#license-close").addEventListener("click", () => $("#license-modal").close());
     $("#license-modal").addEventListener("close", stopPolling);
     $("#license-modal").addEventListener("cancel", stopPolling);
-    $("#license-checkout").addEventListener("click", async (event) => {
-        const button = event.currentTarget;
-        button.disabled = true;
+    $("#terms-open").addEventListener("click", () => $("#terms-modal").showModal());
+    $("#terms-close").addEventListener("click", () => $("#terms-modal").close());
+    const terms = $("#license-terms-accept");
+    const checkout = $("#license-checkout");
+    const checkoutControl = $("#license-checkout-control");
+    const termsFeedback = $("#license-terms-feedback");
+    let checkoutPending = false;
+    const updateCheckout = () => {
+        checkout.disabled = !terms.checked || checkoutPending;
+        checkoutControl.tabIndex = terms.checked ? -1 : 0;
+    };
+    const promptForTerms = () => {
+        if (!terms.checked) termsFeedback.textContent = "Aceite os termos antes de gerar o Pix.";
+    };
+    terms.addEventListener("change", () => {
+        termsFeedback.textContent = "";
+        updateCheckout();
+    });
+    checkoutControl.addEventListener("click", promptForTerms);
+    checkoutControl.addEventListener("keydown", (event) => {
+        if (!terms.checked && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            promptForTerms();
+        }
+    });
+    updateCheckout();
+    checkout.addEventListener("click", async () => {
+        if (!terms.checked) {
+            promptForTerms();
+            return;
+        }
+        if (checkoutPending) return;
+        checkoutPending = true;
+        updateCheckout();
         $("#license-feedback").textContent = "Gerando Pix…";
         try {
             const result = await request("/api/license/checkout", { payer_email: $("#license-email").value.trim() });
@@ -121,7 +152,8 @@ export function initializeLicense() {
         } catch (error) {
             $("#license-feedback").textContent = error.message || "Não foi possível gerar o Pix.";
         } finally {
-            button.disabled = false;
+            checkoutPending = false;
+            updateCheckout();
         }
     });
     $("#license-copy").addEventListener("click", async () => {
