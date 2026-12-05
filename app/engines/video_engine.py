@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import TypedDict
 
 from app.database import DatabaseManager
+from app.engines.frame_geometry import Crop, normalize_crop
+from app.engines.gameplay_frame_composer import display_dimensions, gameplay_filter, normalize_frame_areas
 from app.providers.instagram_provider import InstagramProvider
 from app.services.ai_manager import AIManager
 from config import (
@@ -25,41 +27,12 @@ from config import (
 logger = logging.getLogger(__name__)
 
 
-class Crop(TypedDict):
-    x: float
-    y: float
-    width: float
-    height: float
-
-
 class ClipNotFoundError(LookupError):
     """O clipe solicitado não existe mais."""
 
 
 class VideoSourceError(ValueError):
     """O vídeo do clipe não está disponível ou autorizado."""
-
-
-def normalize_crop(crop: object) -> Crop:
-    """Valida coordenadas relativas e aceita as duas grafias de largura e altura."""
-    if not isinstance(crop, dict):
-        raise ValueError("Cada área deve conter x, y, width e height.")
-    if set(crop) == {"x", "y", "w", "h"}:
-        crop = {"x": crop["x"], "y": crop["y"], "width": crop["w"], "height": crop["h"]}
-    if set(crop) != {"x", "y", "width", "height"}:
-        raise ValueError("Cada área deve conter x, y, width e height.")
-    values = {}
-    for key in ("x", "y", "width", "height"):
-        value = crop[key]
-        if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or value < 0 or value > 1 or not math.isfinite(value)):
-            raise ValueError("As coordenadas das áreas devem ser números entre 0 e 1.")
-        values[key] = float(value)
-    if (values["width"] <= 0 or values["height"] <= 0
-            or values["x"] + values["width"] > 1 + 1e-9
-            or values["y"] + values["height"] > 1 + 1e-9):
-        raise ValueError("As áreas devem ter tamanho positivo e estar dentro do vídeo.")
-    return Crop(x=values["x"], y=values["y"], width=values["width"], height=values["height"])
 
 
 def gameplay_split_filter(game: Crop, camera: Crop) -> str:
@@ -102,11 +75,11 @@ class VideoEngine:
         )
 
     def render_edited_video(
-        self, clip_id: int, *, gameplay_crop: dict | None = None,
-        facecam_crop: dict | None = None, trim_start: float = 0,
+        self, clip_id: int, *, gameplay_crop: object = None,
+        facecam_crop: object = None, trim_start: float = 0,
         trim_end: float | None = None, overlay_text: str = "",
         vertical: bool = True, volume: float = 1, use_edited_source: bool = False,
-        temporary_output: Path | None = None,
+        temporary_output: Path | None = None, split_ratio: float | None = None,
     ) -> Path:
         """Renderiza o vídeo e atualiza o clipe, exceto para uma saída temporária."""
         if (gameplay_crop is None) != (facecam_crop is None):
@@ -115,6 +88,11 @@ class VideoEngine:
         camera = normalize_crop(facecam_crop) if facecam_crop is not None else None
         if game and not vertical:
             raise ValueError("O layout gameplay requer formato vertical.")
+        if split_ratio is not None and not game:
+            raise ValueError("A proporção requer as áreas de gameplay e câmera.")
+        frame_areas = (normalize_frame_areas({
+            "cam_rect": camera, "gameplay_rect": game, "split_ratio": split_ratio,
+        }) if split_ratio is not None else None)
         for value in (trim_start, volume):
             if (isinstance(value, bool) or not isinstance(value, (int, float))
                     or value < 0 or value > 1e9 or not math.isfinite(value)):
@@ -147,12 +125,14 @@ class VideoEngine:
             raise VideoSourceError("O vídeo de origem não foi encontrado.")
 
         probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation",
              "-of", "json", str(source_path)],
             check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         try:
-            duration = float(json.loads(probe.stdout)["format"]["duration"])
+            metadata = json.loads(probe.stdout)
+            duration = float(metadata["format"]["duration"])
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise VideoSourceError("Não foi possível determinar a duração do vídeo.") from exc
         if not math.isfinite(duration) or duration <= 0 or trim_start >= duration:
@@ -161,7 +141,13 @@ class VideoEngine:
             raise ValueError("O intervalo do corte ultrapassa a duração do vídeo.")
         end = min(trim_end, duration) if trim_end is not None else duration
 
-        if game and camera:
+        if frame_areas:
+            video_stream = next((stream for stream in metadata.get("streams", [])
+                                 if stream.get("codec_type") == "video"), None)
+            if not video_stream or "width" not in video_stream or "height" not in video_stream:
+                raise VideoSourceError("Não foi possível determinar as dimensões do vídeo.")
+            filters = gameplay_filter(frame_areas, *display_dimensions(video_stream))
+        elif game and camera:
             filters = gameplay_split_filter(game, camera)
         elif vertical:
             filters = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[base]"
@@ -202,15 +188,23 @@ class VideoEngine:
                 return output
             with DatabaseManager() as connection:
                 if game and camera:
-                    result = connection.execute(
-                        "UPDATE clips SET edited_video_path = ?, status = 'edited', "
-                        "gameplay_crop_json = ?, facecam_crop_json = ? WHERE id = ?",
-                        (str(output), json.dumps(game), json.dumps(camera), clip_id),
-                    )
+                    if frame_areas:
+                        result = connection.execute(
+                            "UPDATE clips SET edited_video_path = ?, edited_file_path = ?, status = 'edited', "
+                            "gameplay_crop_json = ?, facecam_crop_json = ?, frame_areas_json = ? WHERE id = ?",
+                            (str(output), str(output), json.dumps(game), json.dumps(camera),
+                             json.dumps(frame_areas), clip_id),
+                        )
+                    else:
+                        result = connection.execute(
+                            "UPDATE clips SET edited_video_path = ?, edited_file_path = ?, status = 'edited', "
+                            "gameplay_crop_json = ?, facecam_crop_json = ? WHERE id = ?",
+                            (str(output), str(output), json.dumps(game), json.dumps(camera), clip_id),
+                        )
                 else:
                     result = connection.execute(
-                        "UPDATE clips SET edited_video_path = ?, status = 'edited' WHERE id = ?",
-                        (str(output), clip_id),
+                        "UPDATE clips SET edited_video_path = ?, edited_file_path = ?, status = 'edited' WHERE id = ?",
+                        (str(output), str(output), clip_id),
                     )
                 if result.rowcount == 0:
                     raise ClipNotFoundError("Clipe não encontrado.")

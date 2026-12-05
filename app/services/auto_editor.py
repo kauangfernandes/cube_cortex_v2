@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from app.database import DatabaseManager
+from app.engines.gameplay_frame_composer import display_dimensions, gameplay_filter
 from app.engines.video_engine import (
     ClipNotFoundError, VideoSourceError, gameplay_split_filter, normalize_crop,
 )
@@ -38,7 +39,9 @@ class AutoEditorService:
     _active: set[int] = set()
     _active_lock = threading.Lock()
 
-    def auto_edit_clip(self, clip_id: int, options: dict | None = None) -> dict:
+    def auto_edit_clip(
+        self, clip_id: int, options: dict | None = None, *, expected_gameplay_job_id: str | None = None
+    ) -> dict:
         """Autoedita o vídeo original e retorna o dicionário completo atualizado."""
         if not isinstance(clip_id, int) or isinstance(clip_id, bool) or clip_id <= 0:
             raise ValueError("ID do clipe inválido.")
@@ -49,12 +52,12 @@ class AutoEditorService:
                 raise AutoEditBusyError("Este clipe já está sendo autoeditado.")
             self._active.add(clip_id)
         try:
-            return self._auto_edit(clip_id)
+            return self._auto_edit(clip_id, expected_gameplay_job_id)
         finally:
             with self._active_lock:
                 self._active.discard(clip_id)
 
-    def _auto_edit(self, clip_id: int) -> dict:
+    def _auto_edit(self, clip_id: int, expected_gameplay_job_id: str | None = None) -> dict:
         with DatabaseManager() as connection:
             row = connection.execute(
                 """SELECT c.*, ch.channel_name, ch.platform AS channel_platform,
@@ -68,6 +71,8 @@ class AutoEditorService:
             ).fetchone()
         if row is None:
             raise ClipNotFoundError("Clipe não encontrado.")
+        if expected_gameplay_job_id is not None and row["gameplay_render_job_id"] != expected_gameplay_job_id:
+            raise AutoEditBusyError("Uma nova composição substituiu esta solicitação.")
         if not row["file_path"]:
             raise VideoSourceError("O clipe não possui vídeo original.")
         source = Path(row["file_path"]).resolve()
@@ -78,7 +83,8 @@ class AutoEditorService:
         ai_enabled = setting is not None and setting["value"] == "1"
         warnings: list[str] = []
         probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation",
              "-of", "json", str(source)],
             check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
@@ -96,9 +102,14 @@ class AutoEditorService:
         raw_camera = row["facecam_crop_json"]
         if not raw_game and not raw_camera:
             raw_game, raw_camera = row["channel_gameplay_crop"], row["channel_facecam_crop"]
-        if bool(raw_game) != bool(raw_camera):
+        if not row["frame_areas_json"] and bool(raw_game) != bool(raw_camera):
             raise ValueError("O layout gameplay precisa das áreas do jogo e da câmera.")
-        if raw_game and raw_camera:
+        if row["frame_areas_json"]:
+            video_stream = next((stream for stream in metadata["streams"] if stream["codec_type"] == "video"), None)
+            if not video_stream or "width" not in video_stream or "height" not in video_stream:
+                raise VideoSourceError("Não foi possível determinar as dimensões do vídeo original.")
+            filters = gameplay_filter(json.loads(row["frame_areas_json"]), *display_dimensions(video_stream))
+        elif raw_game and raw_camera:
             game, camera = normalize_crop(json.loads(raw_game)), normalize_crop(json.loads(raw_camera))
             filters = gameplay_split_filter(game, camera)
         else:
@@ -168,19 +179,23 @@ class AutoEditorService:
             with DatabaseManager() as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 current = connection.execute(
-                    "SELECT edited_video_path, thumbnail_path, thumbnail_is_edited FROM clips WHERE id = ?",
+                    "SELECT edited_video_path, thumbnail_path, thumbnail_is_edited, frame_areas_json, "
+                    "gameplay_render_job_id "
+                    "FROM clips WHERE id = ?",
                     (clip_id,),
                 ).fetchone()
                 if current is None:
                     raise ClipNotFoundError("Clipe não encontrado.")
-                if current["edited_video_path"] != row["edited_video_path"]:
+                if (current["edited_video_path"] != row["edited_video_path"]
+                        or current["frame_areas_json"] != row["frame_areas_json"]
+                        or current["gameplay_render_job_id"] != row["gameplay_render_job_id"]):
                     raise AutoEditBusyError("O vídeo foi alterado durante a autoedição.")
                 cover_used = bool(needs_cover and not current["thumbnail_is_edited"]
                                   and current["thumbnail_path"] == row["thumbnail_path"])
                 connection.execute(
-                    "UPDATE clips SET edited_video_path = ?, thumbnail_path = ?, "
+                    "UPDATE clips SET edited_video_path = ?, edited_file_path = ?, thumbnail_path = ?, "
                     "status = CASE WHEN status = 'published' THEN status ELSE 'edited' END WHERE id = ?",
-                    (str(output), str(cover) if cover_used else current["thumbnail_path"], clip_id),
+                    (str(output), str(output), str(cover) if cover_used else current["thumbnail_path"], clip_id),
                 )
         except (OSError, sqlite3.Error, subprocess.SubprocessError, VideoSourceError, ClipNotFoundError, AutoEditBusyError):
             output.unlink(missing_ok=True)

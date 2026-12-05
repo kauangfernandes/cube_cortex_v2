@@ -301,7 +301,9 @@ class PublisherTests(unittest.TestCase):
 
     def test_instagram_publisher_reports_missing_env_credentials(self) -> None:
         publisher = InstagramPublisher()
-        with patch.dict(os.environ, {"IG_ACCESS_TOKEN": "", "IG_USER_ID": ""}):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(InstagramPublisher, "token_path", Path(directory) / "instagram_token.json"), \
+                patch.dict(os.environ, {"IG_ACCESS_TOKEN": "", "IG_USER_ID": ""}):
             valid, message = publisher.validate_credentials({})
         self.assertFalse(valid)
         self.assertIn("IG_ACCESS_TOKEN", message)
@@ -368,6 +370,11 @@ class PublishRouteTests(unittest.TestCase):
                     ai_summary TEXT,
                     thumbnail_path TEXT,
                     edited_video_path TEXT,
+                    edited_file_path TEXT,
+                    frame_areas_json TEXT,
+                    gameplay_render_status TEXT,
+                    gameplay_render_error TEXT,
+                    gameplay_render_job_id TEXT,
                     gameplay_crop_json TEXT,
                     facecam_crop_json TEXT,
                     duration_seconds REAL,

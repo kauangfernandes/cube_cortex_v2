@@ -9,6 +9,7 @@ import { ClipNotificationTracker, ToastNotifier } from "./toast_notifier.js";
 import { initializePublications, refreshPublications, sendClipToPublications } from "./publications_ui.js";
 import { renderTopClips } from "./top_clips.js";
 import { filterLibraryClips, matchesClipFilters, readClipPreferences, saveClipPreferences } from "./clips_preferences.js";
+import { initializeGameplayCapture } from "./gameplay_capture_ui.js";
 
 const clipPreferences = readClipPreferences(document.cookie);
 
@@ -34,6 +35,8 @@ const state = {
     viewingExternal: false,
     streamGrid: false,
 };
+const gameplayCapture = initializeGameplayCapture({ requestJson, notify: showToast });
+const monitoredGameplayRenders = new Set();
 
 const pendingChannelDeletions = new Set();
 const pendingAutoEdits = new Set();
@@ -371,6 +374,7 @@ function updateTwitchStreamerInfo(context) {
 }
 
 function activateContent(context, channelId, chunks = []) {
+    void gameplayCapture.activate(channelId, context);
     state.activeContext = context;
     state.activeChannelId = channelId;
     renderRecentChannels();
@@ -727,6 +731,7 @@ async function removeRecentChannel() {
         renderRecentChannels();
         if (state.activeChannelId === channel.id && state.activeContext === activeContext) {
             state.activeChannelId = null;
+            void gameplayCapture.activate(null);
             document.querySelector("#create-clip-button").disabled = true;
         }
         const deletedIds = new Set((result.deleted_clip_ids || []).map(String));
@@ -871,7 +876,38 @@ function createViralBadge(clip) {
     return badge;
 }
 
+function monitorGameplayRender(clip) {
+    const id = String(clip.id);
+    if (!["queued", "rendering"].includes(clip.gameplay_render_status) || monitoredGameplayRenders.has(id)) return;
+    monitoredGameplayRenders.add(id);
+    const started = Date.now();
+    const poll = async () => {
+        try {
+            const data = await requestJson(`/api/clips/${encodeURIComponent(id)}/gameplay-status`);
+            const current = data.clip;
+            if (["queued", "rendering"].includes(current.gameplay_render_status) && Date.now() - started < 900000) {
+                window.setTimeout(poll, 3000);
+                return;
+            }
+            monitoredGameplayRenders.delete(id);
+            if (current.gameplay_render_status === "failed") {
+                showToast(`Falha na composição: ${current.gameplay_render_error || "erro desconhecido"}`, "error");
+            } else if (current.gameplay_render_status === "done") {
+                showToast("Composição Gameplay concluída.");
+            } else {
+                showToast("A composição continua em andamento.", "info");
+            }
+            await refreshClipViews();
+        } catch (error) {
+            monitoredGameplayRenders.delete(id);
+            showToast(`Não foi possível acompanhar a composição: ${error.message}`, "error");
+        }
+    };
+    window.setTimeout(poll, 3000);
+}
+
 function createClipCard(clip, viewStatus) {
+    monitorGameplayRender(clip);
     const card = document.createElement("article");
     card.className = "clip-card";
     card.dataset.clipId = String(clip.id);
@@ -953,6 +989,14 @@ function createClipCard(clip, viewStatus) {
         body.append(creator);
     }
     body.append(meta);
+    if (["queued", "rendering", "failed"].includes(clip.gameplay_render_status)) {
+        const progress = document.createElement("p");
+        progress.className = "muted-copy";
+        progress.textContent = clip.gameplay_render_status === "failed"
+            ? `Falha na composição: ${clip.gameplay_render_error || "erro desconhecido"}`
+            : "Composição Gameplay em andamento…";
+        body.append(progress);
+    }
     const actions = document.createElement("div");
     actions.className = "clip-quick-actions";
     for (const [label, icon, action, needsVideo] of [
@@ -988,6 +1032,7 @@ function videoEditorOptions(clip) {
         originalMediaUrl: clip.media?.original_video || clip.file_url,
         thumbnailUrl: clip.thumbnail_url,
         durationSeconds: clip.duration_seconds,
+        gameplaySplitRatio: clip.media?.frame_areas?.split_ratio ?? 1 / 3,
         analysisPanel: createClipAnalysisPanel(clip, { allowTrim: false }),
         onLayoutSaved: (layout) => {
             if (clip.media) {
@@ -1324,6 +1369,7 @@ function renderClipDetails(clip) {
                     gameplayPreEditor.open({
                         clipId: clip.id, mediaUrl: options.originalMediaUrl,
                         gameplayCrop: clip.media?.gameplay_crop, facecamCrop: clip.media?.facecam_crop,
+                        splitRatio: options.gameplaySplitRatio,
                         onConfirm: async (layout) => {
                             options.onLayoutSaved(layout);
                             await editorRegistry.open("video", {
@@ -1337,6 +1383,34 @@ function renderClipDetails(clip) {
             });
             document.querySelector("#editor-modal-root").append(overlay);
             overlay.querySelector("[data-direct]").focus();
+        });
+        const composeGameplay = document.createElement("button");
+        composeGameplay.type = "button";
+        composeGameplay.textContent = "Ajustar e gerar Gameplay";
+        composeGameplay.disabled = !clip.media?.original_video;
+        composeGameplay.addEventListener("click", () => {
+            closeClipDetails();
+            try {
+                gameplayPreEditor.open({
+                    clipId: clip.id, mediaUrl: clip.media.original_video,
+                    gameplayCrop: clip.media.gameplay_crop, facecamCrop: clip.media.facecam_crop,
+                    splitRatio: clip.media.frame_areas?.split_ratio ?? 0.35,
+                    onConfirm: async (layout) => {
+                        await requestJson(`/api/clips/${encodeURIComponent(clip.id)}/compose-gameplay`, {
+                            method: "POST",
+                            body: JSON.stringify({
+                                cam_rect: layout.facecam_crop,
+                                gameplay_rect: layout.gameplay_crop,
+                                split_ratio: clip.media.frame_areas?.split_ratio ?? 0.35,
+                            }),
+                        });
+                        showToast("Composição Gameplay salva.");
+                        await refreshClipViews();
+                    },
+                });
+            } catch (error) {
+                showToast(error.message, "error");
+            }
         });
         const autoEdit = document.createElement("button");
         autoEdit.type = "button";
@@ -1416,7 +1490,7 @@ function renderClipDetails(clip) {
         blankCover.type = "button";
         blankCover.textContent = "Criar Capa em Branco";
         blankCover.addEventListener("click", () => void openImageEditor(true));
-        actions.append(analyze, editVideo, autoEdit, editImage, blankCover);
+        actions.append(analyze, editVideo, composeGameplay, autoEdit, editImage, blankCover);
         const sendButton = document.createElement("button");
         sendButton.type = "button";
         sendButton.className = "publish-clip-button";
@@ -2245,8 +2319,10 @@ function initializeStudioForms() {
                     start_sec: start,
                     end_sec: end,
                     channel_id: state.activeChannelId,
+                    ...gameplayCapture.captureOptions(),
                 }),
             });
+            monitorGameplayRender(clip);
             clipNotifications.record([clip], { created: true });
             await Promise.all([loadActiveClips(), loadClipLibrary("captured")]);
         } catch (error) {

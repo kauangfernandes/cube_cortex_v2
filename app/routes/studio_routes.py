@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import threading
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
@@ -14,6 +15,7 @@ from flask import Blueprint, Response, current_app, jsonify, request, url_for
 
 from app.database import DatabaseManager
 from app.engines.live_engine import LiveEngine
+from app.engines.gameplay_frame_composer import normalize_frame_areas
 from app.engines.video_engine import VideoEngine
 from app.providers import MediaContext, ProviderRegistry
 from app.providers.instagram_provider import InstagramProvider
@@ -22,6 +24,8 @@ from app.providers.twitch_hls import TwitchHLSError, TwitchHLSOffline, TwitchHLS
 from app.services.ai_manager import AIManager
 from app.services.clip_deletion import cleanup_clip_backups, restore_clip_files, stage_clip_files
 from app.services.live_alerts import LiveAlerts
+from app.services.gameplay_capture import channel_frame_areas, normalize_channel_layout
+from app.services.live_watch_worker import resolve_stream
 from app.routes.clips_routes import _clip_rows, _serialize_clip
 from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, THUMBS_DIR
 
@@ -32,6 +36,8 @@ _video_engine = VideoEngine()
 _ai_manager = AIManager()
 _live_alerts = LiveAlerts()
 _twitch_hls = TwitchHLSResolver()
+_searched_contexts: dict[tuple[int, str], MediaContext] = {}
+_searched_contexts_lock = threading.Lock()
 
 
 @studio_bp.get("/api/studio/live-watch/status")
@@ -222,6 +228,8 @@ def search_media() -> tuple[Response, int]:
             channel_id = _save_channel(connection, context)
             channels = _list_channels(connection)
         _live_engine.add_or_focus_stream(context, channel_id)
+        with _searched_contexts_lock:
+            _searched_contexts[(channel_id, "live" if context.is_live else context.content_type)] = context
         chunks = (
             _video_engine.plan_vod_chunks(context.duration_seconds)
             if context.content_type == "vod"
@@ -279,6 +287,61 @@ def list_channels() -> tuple[Response, int]:
         return _error(f"Não foi possível consultar os canais: {exc}", 500, "database_error")
 
 
+@studio_bp.route("/api/studio/channels/<int:channel_id>/gameplay-layout", methods=["GET", "POST"])
+def channel_gameplay_layout(channel_id: int) -> tuple[Response, int]:
+    try:
+        layout = None
+        if request.method == "POST":
+            layout = normalize_channel_layout(request.get_json(silent=True))
+        with DatabaseManager() as connection:
+            row = connection.execute(
+                "SELECT gameplay_layout_json FROM channels WHERE id = ?", (channel_id,)
+            ).fetchone()
+            if row is None:
+                return _error("Canal não encontrado.", 404, "channel_not_found")
+            if request.method == "POST":
+                connection.execute(
+                    "UPDATE channels SET gameplay_layout_json = ? WHERE id = ?",
+                    (json.dumps(layout), channel_id),
+                )
+            elif row["gameplay_layout_json"]:
+                layout = normalize_channel_layout(json.loads(row["gameplay_layout_json"]))
+        return jsonify({"status": "ok", "data": {"layout": layout}}), 200
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 400, "invalid_layout")
+    except sqlite3.Error as exc:
+        return _error(f"Não foi possível acessar o layout: {exc}", 500, "database_error")
+
+
+@studio_bp.get("/api/studio/channels/<int:channel_id>/gameplay-frame")
+def channel_gameplay_frame(channel_id: int) -> Response | tuple[Response, int]:
+    kind = request.args.get("kind")
+    if kind not in {"live", "vod"}:
+        return _error("Informe o tipo de conteúdo atual.", 400, "invalid_request")
+    with _searched_contexts_lock:
+        context = _searched_contexts.get((channel_id, kind))
+    if context is None:
+        return _error("Busque o conteúdo novamente antes de selecionar as áreas.", 404, "content_not_found")
+    if not context.is_live and context.content_type != "vod":
+        return _error("Selecione uma live ou vídeo disponível.", 400, "media_unavailable")
+    try:
+        streams = resolve_stream(context, threading.Event())
+        result = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-rw_timeout", "15000000", "-i", streams[0],
+             "-frames:v", "1", "-vf", "scale=iw*sar:ih,setsar=1,scale=1280:720:force_original_aspect_ratio=decrease",
+             "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+            check=True, capture_output=True, timeout=45,
+        )
+        if not result.stdout:
+            return _error("Não foi possível obter um frame.", 422, "frame_error")
+        return Response(result.stdout, mimetype="image/png", headers={"Cache-Control": "no-store"})
+    except FileNotFoundError:
+        return _error("FFmpeg ou yt-dlp não está disponível.", 503, "frame_unavailable")
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        current_app.logger.warning("Falha ao extrair frame do canal %s: %s", channel_id, exc)
+        return _error("Não foi possível extrair um frame da fonte.", 502, "frame_error")
+
+
 @studio_bp.get("/api/studio/channels/live-alerts")
 def channel_live_alerts() -> tuple[Response, int]:
     """Retorna o último estado conhecido e agenda consultas em segundo plano."""
@@ -325,6 +388,9 @@ def delete_channel(channel_id: int) -> tuple[Response, int]:
         recovery = f" Cópias para recuperação: {', '.join(failed_backups)}." if failed_backups else ""
         return _error(f"Não foi possível remover o canal: {exc}.{recovery}", 500, "channel_delete_error")
 
+    with _searched_contexts_lock:
+        for kind in ("live", "vod", "channel"):
+            _searched_contexts.pop((channel_id, kind), None)
     cleanup_failures = cleanup_clip_backups(backups)
     result: dict[str, Any] = {"ok": True}
     if deleted_ids:
@@ -351,6 +417,16 @@ def create_manual_clip() -> tuple[Response, int]:
         channel_id = (
             None if channel_id_value is None else _integer(channel_id_value, "channel_id")
         )
+        style = payload.get("capture_style")
+        if style not in (None, "fullscreen", "gameplay"):
+            raise ValueError("Estilo de captura inválido.")
+        if style == "gameplay":
+            areas = normalize_frame_areas(payload.get("frame_areas"))
+        elif style == "fullscreen" or channel_id is None:
+            areas = None
+        else:
+            with DatabaseManager() as connection:
+                areas = channel_frame_areas(connection, channel_id)
         if payload["source_type"] == "live":
             context = _live_engine.active_context
             if context is None or payload["source_url"] != context.stream_or_video_url:
@@ -367,6 +443,15 @@ def create_manual_clip() -> tuple[Response, int]:
                 end_sec=end_sec,
                 channel_id=channel_id,
             )
+        if areas:
+            with DatabaseManager() as connection:
+                connection.execute(
+                    "UPDATE clips SET frame_areas_json = ? WHERE id = ?",
+                    (json.dumps(areas), clip["id"]),
+                )
+        if areas or style is not None:
+            if not _live_engine.watch_worker._schedule_auto_edit(int(clip["id"]), threading.Event()):
+                raise RuntimeError("O corte foi salvo, mas não foi possível agendar a edição.")
         with DatabaseManager() as connection:
             rows = _clip_rows(connection, "WHERE c.id = ?", (clip["id"],))
         if not rows:

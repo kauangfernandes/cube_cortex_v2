@@ -21,6 +21,7 @@ from app.providers.base_provider import MediaContext
 from app.providers.instagram_provider import InstagramProvider
 from app.services.ai_manager import AIManager
 from app.services.chat_analyzer import ChatAnalyzer
+from app.services.gameplay_capture import channel_frame_areas
 from config import CHUNKS_DIR, CLIPS_RAW_DIR, LIVE_HIGHLIGHT_SCORE_THRESHOLD, THUMBS_DIR
 
 logger = logging.getLogger(__name__)
@@ -180,16 +181,19 @@ def save_live_clip(
                 ).fetchone()
                 if channel is None:
                     raise RuntimeError("O canal da transmissão não está cadastrado.")
+                areas = channel_frame_areas(connection, channel["id"]) if automatic else None
                 cursor = connection.execute(
                     """INSERT INTO clips (channel_id, source_type, source_url, title,
                        file_path, thumbnail_path, duration_seconds, status,
-                       description, ai_summary, hashtags_json, viral_score, created_at, chat_signals_json)
-                       VALUES (?, 'live', ?, ?, ?, ?, ?, 'captured', ?, ?, ?, ?, ?, ?)""",
+                       description, ai_summary, hashtags_json, viral_score, created_at, chat_signals_json,
+                       frame_areas_json)
+                       VALUES (?, 'live', ?, ?, ?, ?, ?, 'captured', ?, ?, ?, ?, ?, ?, ?)""",
                     (channel["id"], context.stream_or_video_url, title, str(output),
                      str(thumbnail), clip_duration, metadata["description"] if metadata else None,
                      metadata["ai_summary"] if metadata else None,
                      json.dumps(metadata["hashtags"], ensure_ascii=False) if metadata else None,
-                     viral_score, created_at, json.dumps(chat_signals) if chat_signals is not None else None),
+                     viral_score, created_at, json.dumps(chat_signals) if chat_signals is not None else None,
+                     json.dumps(areas) if areas else None),
                 )
                 clip_id = int(cursor.lastrowid)
         return {"id": clip_id, "channel_id": channel["id"],
@@ -252,7 +256,7 @@ def _select_live_clip_event(
 class LiveWatchWorker:
     """Vigia uma live por vez sem compartilhar o processo de captura do editor."""
 
-    _auto_edit_queue: queue.Queue[tuple["LiveWatchWorker", int, threading.Event]] = queue.Queue()
+    _auto_edit_queue: queue.Queue[tuple["LiveWatchWorker", int, threading.Event, str | None, str | None, bool]] = queue.Queue()
     _auto_edit_lock = threading.Lock()
     _auto_edit_thread: threading.Thread | None = None
 
@@ -284,36 +288,93 @@ class LiveWatchWorker:
     def wait_for_chat_update(self, revision: int, timeout: float = 15) -> int:
         return self._chat_analyzer.wait_for_update(revision, timeout)
 
-    def _schedule_auto_edit(self, clip_id: int, stop: threading.Event) -> None:
+    def _schedule_auto_edit(self, clip_id: int, stop: threading.Event) -> bool:
+        job_id = None
         try:
             with DatabaseManager() as connection:
                 row = connection.execute(
                     "SELECT value FROM app_settings WHERE key = 'auto_edit_on_capture'"
                 ).fetchone()
-            if row is None or row["value"] != "1":
-                return
+                clip = connection.execute("SELECT frame_areas_json FROM clips WHERE id = ?", (clip_id,)).fetchone()
+                frame_areas = clip["frame_areas_json"] if clip else None
+                gameplay = bool(frame_areas)
+                auto_edit = bool(row and row["value"] == "1")
+                job_id = uuid.uuid4().hex if gameplay else None
+                if gameplay:
+                    connection.execute(
+                        "UPDATE clips SET gameplay_render_status = 'queued', gameplay_render_error = NULL, "
+                        "gameplay_render_job_id = ? WHERE id = ?", (job_id, clip_id),
+                    )
+            if not gameplay and not auto_edit:
+                return True
             cls = type(self)
             with cls._auto_edit_lock:
                 if cls._auto_edit_thread is None or not cls._auto_edit_thread.is_alive():
                     cls._auto_edit_thread = threading.Thread(target=cls._run_auto_edits, daemon=True)
                     cls._auto_edit_thread.start()
-                cls._auto_edit_queue.put((self, clip_id, stop))
-        except sqlite3.Error:
-            logger.exception("Não foi possível consultar a configuração de autoedição.")
+                cls._auto_edit_queue.put((self, clip_id, stop, frame_areas, job_id, auto_edit))
+            return True
+        except (sqlite3.Error, RuntimeError):
+            logger.exception("Não foi possível agendar a edição do clipe %s.", clip_id)
+            if job_id:
+                try:
+                    with DatabaseManager() as connection:
+                        connection.execute(
+                            "UPDATE clips SET gameplay_render_status = 'failed', gameplay_render_error = ? "
+                            "WHERE id = ? AND gameplay_render_job_id = ?",
+                            ("Não foi possível agendar a composição.", clip_id, job_id),
+                        )
+                except sqlite3.Error:
+                    logger.exception("Não foi possível registrar a falha de agendamento do clipe %s", clip_id)
             with self._lock:
                 if not stop.is_set():
                     self._error = "Não foi possível agendar a autoedição do clipe."
+            return False
 
     @classmethod
     def _run_auto_edits(cls) -> None:
         from app.services.auto_editor import AutoEditorService
+        from app.services.gameplay_capture import compose_clip
 
         while True:
-            worker, clip_id, stop = cls._auto_edit_queue.get()
+            worker, clip_id, stop, frame_areas, job_id, auto_edit = cls._auto_edit_queue.get()
+            gameplay = bool(frame_areas)
             try:
-                AutoEditorService().auto_edit_clip(clip_id)
-            except Exception:
+                if gameplay:
+                    with DatabaseManager() as connection:
+                        result = connection.execute(
+                            "UPDATE clips SET gameplay_render_status = 'rendering' "
+                            "WHERE id = ? AND frame_areas_json = ? AND gameplay_render_job_id = ?",
+                            (clip_id, frame_areas, job_id)
+                        )
+                        if not result.rowcount:
+                            continue
+                if auto_edit:
+                    if gameplay:
+                        AutoEditorService().auto_edit_clip(clip_id, expected_gameplay_job_id=job_id)
+                    else:
+                        AutoEditorService().auto_edit_clip(clip_id)
+                elif gameplay:
+                    compose_clip(clip_id, frame_areas, job_id)
+                if gameplay:
+                    with DatabaseManager() as connection:
+                        connection.execute(
+                            "UPDATE clips SET gameplay_render_status = 'done', gameplay_render_error = NULL "
+                            "WHERE id = ? AND frame_areas_json = ? AND gameplay_render_job_id = ?",
+                            (clip_id, frame_areas, job_id)
+                        )
+            except Exception as exc:
                 logger.exception("Falha na autoedição automática do clipe %s", clip_id)
+                if gameplay:
+                    try:
+                        with DatabaseManager() as connection:
+                            connection.execute(
+                                "UPDATE clips SET gameplay_render_status = 'failed', gameplay_render_error = ? "
+                                "WHERE id = ? AND frame_areas_json = ? AND gameplay_render_job_id = ?",
+                                (str(exc) or "Falha na composição.", clip_id, frame_areas, job_id)
+                            )
+                    except sqlite3.Error:
+                        logger.exception("Não foi possível registrar a falha de composição do clipe %s", clip_id)
                 with worker._lock:
                     if not stop.is_set():
                         worker._error = f"Falha na autoedição do clipe {clip_id}."

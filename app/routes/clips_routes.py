@@ -18,6 +18,8 @@ from app.engines.video_engine import ClipNotFoundError, VideoEngine, VideoSource
 from app.services.auto_editor import AutoEditBusyError, AutoEditorService
 from app.services.clip_analyzer import AnalysisBusyError, ClipAnalysisQueue
 from app.services.clip_deletion import cleanup_clip_backups, restore_clip_files, stage_clip_files
+from app.engines.gameplay_frame_composer import normalize_frame_areas
+from app.services.gameplay_capture import compose_clip
 from config import CLIPS_EDITED_DIR, CLIPS_RAW_DIR, STORAGE_DIR, THUMBS_DIR
 
 clips_bp = Blueprint("clips", __name__)
@@ -76,6 +78,11 @@ def _serialize_clip(row: sqlite3.Row) -> dict:
         raise ValueError(f"Detalhes da pontuação inválidos no clipe {row['id']}.")
     gameplay = json.loads(row["gameplay_crop_json"]) if row["gameplay_crop_json"] else None
     facecam = json.loads(row["facecam_crop_json"]) if row["facecam_crop_json"] else None
+    areas = json.loads(row["frame_areas_json"]) if row["frame_areas_json"] else None
+    if areas:
+        areas = normalize_frame_areas(areas)
+        gameplay = gameplay or normalize_crop(areas["gameplay_rect"])
+        facecam = facecam or normalize_crop(areas["cam_rect"])
     path = row["file_path"]
     legacy_edited = bool(path and Path(path).resolve().is_relative_to(CLIPS_EDITED_DIR.resolve()))
     original = None if legacy_edited else _media_url(path)
@@ -95,7 +102,9 @@ def _serialize_clip(row: sqlite3.Row) -> dict:
         "suggested_trim_end": row["suggested_trim_end"],
         "analysis_summary": row["analysis_summary"],
         "media": {"original_video": original, "edited_video": edited, "cover_image": cover,
-                  "gameplay_crop": gameplay, "facecam_crop": facecam},
+                  "gameplay_crop": gameplay, "facecam_crop": facecam, "frame_areas": areas},
+        "gameplay_render_status": row["gameplay_render_status"],
+        "gameplay_render_error": row["gameplay_render_error"],
         "channel_id": row["channel_id"], "channel_name": channel_name,
         "channel_handle": row["channel_handle"], "channel_platform": row["channel_platform"],
         "channel_avatar": row["channel_avatar"], "platform": row["channel_platform"],
@@ -339,15 +348,89 @@ def save_gameplay_layout(clip_id: int) -> tuple[Response, int]:
 
     try:
         with DatabaseManager() as connection:
+            row = connection.execute(
+                "SELECT frame_areas_json FROM clips WHERE id = ?", (clip_id,)
+            ).fetchone()
+            if row is None:
+                return _error("Clipe não encontrado.", 404, "clip_not_found")
+            areas = None
+            if row["frame_areas_json"]:
+                previous = normalize_frame_areas(json.loads(row["frame_areas_json"]))
+                areas = normalize_frame_areas({
+                    "cam_rect": crops["facecam_crop"], "gameplay_rect": crops["gameplay_crop"],
+                    "split_ratio": previous["split_ratio"],
+                })
             result = connection.execute(
-                "UPDATE clips SET gameplay_crop_json = ?, facecam_crop_json = ? WHERE id = ?",
-                (json.dumps(crops["gameplay_crop"]), json.dumps(crops["facecam_crop"]), clip_id),
+                "UPDATE clips SET gameplay_crop_json = ?, facecam_crop_json = ?, frame_areas_json = ?, "
+                "gameplay_render_status = NULL, gameplay_render_error = NULL, gameplay_render_job_id = NULL "
+                "WHERE id = ?",
+                (json.dumps(crops["gameplay_crop"]), json.dumps(crops["facecam_crop"]),
+                 json.dumps(areas) if areas else None, clip_id),
             )
             if result.rowcount == 0:
                 return _error("Clipe não encontrado.", 404, "clip_not_found")
         return jsonify({"status": "ok", "data": crops}), 200
     except sqlite3.Error as exc:
         return _error(f"Não foi possível salvar o layout: {exc}", 500, "database_error")
+    except (ValueError, TypeError) as exc:
+        return _error(f"Layout salvo inválido: {exc}", 500, "metadata_error")
+
+
+@clips_bp.post("/api/clips/<int:clip_id>/compose-gameplay")
+def compose_gameplay(clip_id: int) -> tuple[Response, int]:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _error("Envie as áreas em JSON.", 400, "invalid_layout")
+    try:
+        areas = normalize_frame_areas(data)
+        job_id = uuid.uuid4().hex
+        with DatabaseManager() as connection:
+            result = connection.execute(
+                "UPDATE clips SET frame_areas_json = ?, gameplay_crop_json = ?, facecam_crop_json = ?, "
+                "gameplay_render_status = 'rendering', gameplay_render_error = NULL, gameplay_render_job_id = ? "
+                "WHERE id = ?",
+                (json.dumps(areas), json.dumps(normalize_crop(areas["gameplay_rect"])),
+                 json.dumps(normalize_crop(areas["cam_rect"])), job_id, clip_id),
+            )
+            if not result.rowcount:
+                return _error("Clipe não encontrado.", 404, "clip_not_found")
+        try:
+            compose_clip(clip_id, json.dumps(areas), job_id)
+        except (OSError, sqlite3.Error, ValueError, LookupError, RuntimeError, subprocess.SubprocessError) as exc:
+            with DatabaseManager() as connection:
+                connection.execute(
+                    "UPDATE clips SET gameplay_render_status = 'failed', gameplay_render_error = ? "
+                    "WHERE id = ? AND gameplay_render_job_id = ?", (str(exc), clip_id, job_id)
+                )
+            raise
+        with DatabaseManager() as connection:
+            connection.execute(
+                "UPDATE clips SET gameplay_render_status = 'done' WHERE id = ? AND gameplay_render_job_id = ?",
+                (clip_id, job_id),
+            )
+            rows = _clip_rows(connection, "WHERE c.id = ?", (clip_id,))
+        if not rows:
+            raise LookupError("Clipe não encontrado.")
+        return jsonify({"status": "ok", "data": {"clip": _serialize_clip(rows[0])}}), 200
+    except LookupError as exc:
+        return _error(str(exc), 404, "clip_not_found")
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_layout")
+    except (OSError, sqlite3.Error, RuntimeError, subprocess.SubprocessError) as exc:
+        current_app.logger.exception("Falha ao compor gameplay do clipe %s", clip_id)
+        return _error(f"Não foi possível compor o clipe: {exc}", 500, "composition_error")
+
+
+@clips_bp.get("/api/clips/<int:clip_id>/gameplay-status")
+def gameplay_status(clip_id: int) -> tuple[Response, int]:
+    try:
+        with DatabaseManager() as connection:
+            rows = _clip_rows(connection, "WHERE c.id = ?", (clip_id,))
+        if not rows:
+            return _error("Clipe não encontrado.", 404, "clip_not_found")
+        return jsonify({"status": "ok", "data": {"clip": _serialize_clip(rows[0])}}), 200
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        return _error(f"Não foi possível consultar a composição: {exc}", 500, "composition_error")
 
 
 @clips_bp.post("/api/clips/<int:clip_id>/render-composition")
@@ -370,6 +453,7 @@ def render_composition(clip_id: int) -> tuple[Response, int]:
             vertical=data.get("vertical", True),
             volume=data.get("volume", 1),
             use_edited_source=source == "edited",
+            split_ratio=data.get("split_ratio"),
         )
         with DatabaseManager() as connection:
             rows = _clip_rows(connection, "WHERE c.id = ?", (clip_id,))
@@ -412,6 +496,7 @@ def gameplay_preview(clip_id: int) -> Response | tuple[Response, int]:
         output = VideoEngine().render_edited_video(
             clip_id, gameplay_crop=game, facecam_crop=camera,
             temporary_output=Path(temporary.name) / "preview.mp4",
+            split_ratio=data.get("split_ratio"),
         )
     except (ClipNotFoundError, VideoSourceError, ValueError, FileNotFoundError,
             subprocess.TimeoutExpired, subprocess.CalledProcessError, sqlite3.Error, OSError) as exc:
@@ -513,7 +598,6 @@ def save_edited_clip(clip_id: int) -> tuple[Response, int]:
         destination = destination_dir / file_name
         uploaded_file.save(destination)
 
-        column = "edited_video_path" if field == "video" else "thumbnail_path"
         try:
             with DatabaseManager() as connection:
                 if field == "thumbnail":
@@ -523,8 +607,8 @@ def save_edited_clip(clip_id: int) -> tuple[Response, int]:
                     )
                 else:
                     connection.execute(
-                        f"UPDATE clips SET {column} = ?, status = 'edited' WHERE id = ?",
-                        (str(destination.resolve()), clip_id),
+                        "UPDATE clips SET edited_video_path = ?, edited_file_path = ?, status = 'edited' WHERE id = ?",
+                        (str(destination.resolve()), str(destination.resolve()), clip_id),
                     )
         except sqlite3.Error:
             destination.unlink(missing_ok=True)

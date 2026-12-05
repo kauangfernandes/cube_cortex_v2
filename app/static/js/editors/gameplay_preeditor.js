@@ -32,7 +32,9 @@ export function drawGameplay(context, video, width, height, layout) {
     }
     context.fillStyle = "#05070b";
     context.fillRect(0, 0, width, height);
-    const cameraHeight = Math.round(height / 3);
+    const ratio = Number.isFinite(layout.split_ratio) && layout.split_ratio > 0 && layout.split_ratio < 1
+        ? layout.split_ratio : 1 / 3;
+    const cameraHeight = Math.round(height * ratio);
     drawCrop(context, video, layout.facecam_crop, 0, 0, width, cameraHeight);
     drawCrop(context, video, layout.gameplay_crop, 0, cameraHeight, width, height - cameraHeight);
 }
@@ -49,13 +51,14 @@ export async function saveGameplayLayout(clipId, crops) {
 }
 
 export class GameplayPreEditor {
-    open({ clipId, mediaUrl, gameplayCrop, facecamCrop, onConfirm }) {
+    open({ clipId, mediaUrl, gameplayCrop, facecamCrop, splitRatio = 1 / 3, onConfirm }) {
         if (!clipId || !mediaUrl || typeof onConfirm !== "function") {
             throw new TypeError("O pré-editor precisa do clipe, vídeo e destino do layout.");
         }
         const crops = {
             gameplay_crop: { ...(validCrop(gameplayCrop) ? gameplayCrop : DEFAULT_CROPS.gameplay_crop) },
             facecam_crop: { ...(validCrop(facecamCrop) ? facecamCrop : DEFAULT_CROPS.facecam_crop) },
+            split_ratio: splitRatio,
         };
         const overlay = document.createElement("div");
         overlay.className = "editor-overlay";
@@ -198,6 +201,7 @@ export class GameplayPreEditor {
             status.textContent = "Salvando layout…";
             try {
                 const saved = await saveGameplayLayout(clipId, crops);
+                saved.split_ratio = splitRatio;
                 await onConfirm(saved);
                 saving = false;
                 close();

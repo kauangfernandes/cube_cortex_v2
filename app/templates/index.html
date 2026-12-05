@@ -301,6 +301,18 @@
                             </summary>
                             <div class="accordion-content">
                                 <form id="manual-clip-form" class="stack-form">
+                                    <label class="field-label">Estilo de captura
+                                        <select id="capture-style">
+                                            <option value="fullscreen">Tela Cheia (Padrão)</option>
+                                            <option value="gameplay">Gameplay (Cam + Gameplay)</option>
+                                        </select>
+                                    </label>
+                                    <button class="secondary-button full-width" id="capture-select-areas"
+                                            type="button" hidden>Selecionar Áreas (Cam &amp; Gameplay)</button>
+                                    <button class="text-button" id="capture-disable-preset" type="button" hidden>
+                                        Desativar Gameplay automático do canal
+                                    </button>
+                                    <p class="muted-copy" id="capture-layout-status" role="status" aria-live="polite"></p>
                                     <label class="field-label">Título do clipe
                                         <input id="clip-title" name="title" type="text" placeholder="Dê um nome ao momento" required>
                                     </label>

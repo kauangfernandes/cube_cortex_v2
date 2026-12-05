@@ -54,6 +54,7 @@ def init_db() -> None:
                 avatar_url TEXT,
                 gameplay_crop_json TEXT,
                 facecam_crop_json TEXT,
+                gameplay_layout_json TEXT,
                 is_live INTEGER NOT NULL DEFAULT 0,
                 current_stream_url TEXT,
                 last_checked_at TEXT,
@@ -70,6 +71,11 @@ def init_db() -> None:
                 ai_summary TEXT,
                 file_path TEXT,
                 edited_video_path TEXT,
+                edited_file_path TEXT,
+                frame_areas_json TEXT,
+                gameplay_render_status TEXT,
+                gameplay_render_error TEXT,
+                gameplay_render_job_id TEXT,
                 thumbnail_path TEXT,
                 thumbnail_is_edited INTEGER NOT NULL DEFAULT 0,
                 gameplay_crop_json TEXT,
@@ -152,6 +158,9 @@ def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:
     """Adiciona metadados sem modificar os clipes existentes."""
     for column, column_type in (
         ("description", "TEXT"), ("ai_summary", "TEXT"), ("edited_video_path", "TEXT"),
+        ("edited_file_path", "TEXT"), ("frame_areas_json", "TEXT"),
+        ("gameplay_render_status", "TEXT"), ("gameplay_render_error", "TEXT"),
+        ("gameplay_render_job_id", "TEXT"),
         ("gameplay_crop_json", "TEXT"), ("facecam_crop_json", "TEXT"),
         ("score_breakdown_json", "TEXT"), ("suggested_title", "TEXT"),
         ("suggested_trim_start", "REAL"), ("suggested_trim_end", "REAL"),
@@ -179,6 +188,10 @@ def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:
         "UPDATE clips SET created_at = datetime('now', 'localtime') WHERE created_at IS NULL OR created_at = ''"
     )
     connection.execute(
+        "UPDATE clips SET edited_file_path = edited_video_path "
+        "WHERE edited_file_path IS NULL AND edited_video_path IS NOT NULL"
+    )
+    connection.execute(
         """UPDATE clips SET viral_score = CASE
                WHEN typeof(viral_score) NOT IN ('integer', 'real') THEN 0.0
                ELSE round(max(0.0, min(10.0, viral_score)), 1) END
@@ -189,9 +202,14 @@ def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:
 
 def _migrate_channel_crops(connection: sqlite3.Connection) -> None:
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(channels)")}
-    for column in ("gameplay_crop_json", "facecam_crop_json"):
+    for column in ("gameplay_crop_json", "facecam_crop_json", "gameplay_layout_json"):
         if column not in columns:
-            connection.execute(f"ALTER TABLE channels ADD COLUMN {column} TEXT")
+            try:
+                connection.execute(f"ALTER TABLE channels ADD COLUMN {column} TEXT")
+            except sqlite3.OperationalError:
+                columns = {row["name"] for row in connection.execute("PRAGMA table_info(channels)")}
+                if column not in columns:
+                    raise
 
 
 def _migrate_channel_platform_support(connection: sqlite3.Connection) -> None:
@@ -203,6 +221,9 @@ def _migrate_channel_platform_support(connection: sqlite3.Connection) -> None:
     if "'instagram'" in schema and "'kick'" in schema:
         return
 
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(channels)")}
+    optional = ("gameplay_crop_json", "facecam_crop_json", "gameplay_layout_json")
+    optional_values = ", ".join(column if column in columns else "NULL" for column in optional)
     connection.execute("PRAGMA foreign_keys = OFF")
     try:
         connection.execute("BEGIN")
@@ -216,6 +237,9 @@ def _migrate_channel_platform_support(connection: sqlite3.Connection) -> None:
                 channel_handle TEXT,
                 channel_name TEXT,
                 avatar_url TEXT,
+                gameplay_crop_json TEXT,
+                facecam_crop_json TEXT,
+                gameplay_layout_json TEXT,
                 is_live INTEGER NOT NULL DEFAULT 0,
                 current_stream_url TEXT,
                 last_checked_at TEXT,
@@ -224,13 +248,15 @@ def _migrate_channel_platform_support(connection: sqlite3.Connection) -> None:
             """
         )
         connection.execute(
-            """
+            f"""
             INSERT INTO channels_new (
                 id, platform, channel_url, channel_handle, channel_name, avatar_url,
+                gameplay_crop_json, facecam_crop_json, gameplay_layout_json,
                 is_live, current_stream_url, last_checked_at, created_at
             )
             SELECT
                 id, platform, channel_url, channel_handle, channel_name, avatar_url,
+                {optional_values},
                 is_live, current_stream_url, last_checked_at, created_at
             FROM channels
             """

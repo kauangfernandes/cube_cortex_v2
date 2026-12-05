@@ -422,6 +422,7 @@ export class OpenReelAdapter {
                 gameplayPreEditor.open({
                     clipId: payload.clipId, mediaUrl: payload.originalMediaUrl || payload.mediaUrl,
                     gameplayCrop: layout?.gameplay_crop, facecamCrop: layout?.facecam_crop,
+                    splitRatio: layout?.split_ratio ?? payload.gameplaySplitRatio ?? 1 / 3,
                     onConfirm: (saved) => {
                         if (payload.originalMediaUrl && video.src !== new URL(payload.originalMediaUrl, location.href).href) {
                             video.src = payload.originalMediaUrl;
@@ -479,6 +480,7 @@ export class OpenReelAdapter {
                     body: JSON.stringify({
                         gameplay_crop: vertical ? layout?.gameplay_crop ?? null : null,
                         facecam_crop: vertical ? layout?.facecam_crop ?? null : null,
+                        split_ratio: vertical && layout ? layout.split_ratio ?? 1 / 3 : null,
                         trim_start: start, trim_end: end,
                         overlay_text: form.elements.caption.value.trim(),
                         vertical, volume: Number(form.elements.volume.value) / 100,

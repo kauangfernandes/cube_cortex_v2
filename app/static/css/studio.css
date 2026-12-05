@@ -3359,6 +3359,53 @@ button.toast-main {
     height: 100%;
 }
 
+.capture-areas-content {
+    overflow: auto;
+    padding: 20px;
+}
+
+.capture-areas-content p {
+    color: var(--muted);
+}
+
+.capture-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.capture-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.capture-frame .game-area {
+    border-color: #63e6a1;
+    background: rgba(99, 230, 161, 0.1);
+}
+
+.capture-frame .game-area span,
+.capture-frame .game-area [data-resize] {
+    background: #63e6a1;
+}
+
+.capture-frame .camera-area {
+    border-color: #00e5ff;
+    background: rgba(0, 229, 255, 0.1);
+}
+
+.capture-frame .camera-area span,
+.capture-frame .camera-area [data-resize] {
+    background: #00e5ff;
+    color: #080b10;
+}
+
+.capture-areas-footer {
+    flex-wrap: wrap;
+}
+
 .gameplay-selection {
     position: absolute;
     border: 2px solid #00e5ff;
