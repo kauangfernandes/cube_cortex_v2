@@ -1,0 +1,125 @@
+# Cube Cortex v2
+
+Estúdio local para buscar e acompanhar conteúdo, capturar momentos, analisá-los
+com recursos de IA, editar clipes e preparar publicações para redes sociais.
+O uso do estúdio não exige login; credenciais são opcionais e necessárias apenas
+para os recursos de publicação que dependem das APIs das plataformas.
+
+## Funcionalidades
+
+- Busca e monitoramento de lives e vídeos do YouTube, Twitch, Kick e TikTok;
+  URLs do Instagram também são reconhecidas. Consultas por `@handle` sem URL
+  usam o YouTube. A disponibilidade depende das plataformas e do yt-dlp.
+- Captura manual e automática, com os arquivos originais preservados em
+  `storage/clips_raw/`. No estilo **Gameplay**, selecione visualmente áreas
+  independentes para facecam e gameplay, salve um preset por canal e gere um
+  derivado vertical em `storage/clips_edited/`. As áreas podem ser ajustadas e
+  o derivado pode ser gerado novamente a partir do original.
+- Pontuação de momentos a partir de sinais disponíveis de áudio, transcrição,
+  vídeo e chat, com redistribuição dos pesos quando algum sinal não está
+  disponível. A análise pode usar Ollama local como complemento opcional.
+- Autoedição e editor de vídeo, além de estúdio visual de thumbnails baseado
+  em Konva.js para textos, formas, imagens, camadas e formatos variados.
+- Preparação e publicação para YouTube Shorts, TikTok e Instagram Reels. O
+  Instagram também oferece modo assistido e integração com a Graph API; a
+  publicação automática depende de credenciais, permissões e requisitos
+  vigentes de cada plataforma.
+
+## Arquitetura
+
+```text
+app/
+  providers/    resolução de URLs e metadados das plataformas
+  engines/      processamento de mídia e composição de gameplay
+  publishers/   integrações de publicação
+  services/     captura, monitoramento, análise e autoedição
+  routes/       endpoints e páginas Flask
+  templates/    interface HTML
+  static/       JavaScript, estilos e bibliotecas da interface
+storage/
+  credentials/  credenciais e tokens locais, não versionados
+  clips_raw/    arquivos originais capturados
+  clips_edited/ versões editadas ou compostas
+  temp_chunks/  segmentos temporários
+  thumbnails/   imagens de capa
+tests/          testes automatizados
+run.py          inicialização do servidor Flask
+config.py       caminhos e parâmetros locais
+```
+
+O SQLite em `storage/` persiste os dados do aplicativo, incluindo presets de
+áreas por canal e os vínculos entre clipes originais e derivados. Pastas de
+armazenamento são criadas automaticamente quando necessário.
+
+## Pré-requisitos
+
+- **Python 3.13 ou superior recomendado.** A suíte também foi executada em
+  Python 3.12; isso não implica certificação de todas as versões ou plataformas.
+- **FFmpeg e ffprobe** instalados e disponíveis no `PATH`.
+- Acesso à internet para fontes e APIs externas. Os modelos de IA podem exigir
+  download no primeiro uso.
+- GPU NVIDIA com 8 GB ou mais de VRAM é opcional para cargas maiores; CPU
+  também pode ser utilizada. Os perfis **Auto**, **Lite**, **Equilibrado** e
+  **Ultra** ajustam o processamento; os modelos são carregados sob demanda e
+  a disponibilidade de CUDA depende do ambiente.
+
+As dependências em `requirements.txt` incluem Flask, yt-dlp, faster-whisper,
+OpenCV headless, NumPy, psutil, requests, websocket-client, python-dotenv e
+bibliotecas de autenticação do Google. O arquivo também inclui `cryptography`:
+o servidor não a importa diretamente na inicialização, mas ela continua sendo
+uma dependência declarada do projeto. Ollama é opcional e deve estar instalado
+e executando localmente para seus recursos serem utilizados.
+
+## Instalação e execução
+
+No PowerShell do Windows:
+
+```powershell
+git clone https://github.com/kauangfernandes/cube_cortex_v2.git
+Set-Location cube_cortex_v2
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+python run.py
+```
+
+Abra `http://127.0.0.1:5000` no navegador. Edite `.env` somente se precisar
+configurar a integração do Instagram; deixe os campos vazios caso não a utilize.
+Em outros sistemas, crie o ambiente com `python3 -m venv .venv` e ative-o com
+`source .venv/bin/activate`.
+
+**Segurança:** o servidor inicia em HTTP, com depuração habilitada e escuta em
+`0.0.0.0`, podendo ser acessível por outros dispositivos na rede. Não o exponha
+à internet nem o utilize como servidor de produção.
+
+## Credenciais opcionais
+
+Use a aba **Publicações** para configurar as contas. Os arquivos locais ficam
+em `storage/credentials/`, diretório ignorado pelo Git:
+
+- YouTube: `client_secret.json`, obtido na configuração OAuth do Google.
+  O fluxo de autorização salva `youtube_token.json` localmente.
+- TikTok: `tiktok_credentials.json` para as credenciais do aplicativo;
+  o fluxo salva `tiktok_token.json`. O callback OAuth configurado exige HTTPS
+  em `cubecortex.local:5000`; a execução HTTP padrão, por si só, não atende
+  a essa exigência.
+- Instagram: a conexão pode salvar `instagram_token.json` localmente ou usar
+  `IG_ACCESS_TOKEN` e `IG_USER_ID` no `.env`, com `IG_GRAPH_API_VERSION`
+  opcional. A Graph API requer conta e permissões compatíveis.
+
+Nunca compartilhe `.env`, tokens, cookies, certificados ou bancos locais.
+O `.gitignore` não remove arquivos que já tenham sido rastreados ou apareçam
+no histórico: revise o índice e os commits antes de publicar o repositório.
+
+## Testes
+
+Com o ambiente virtual ativado, instale o executor de testes e execute a suíte:
+
+```powershell
+python -m pip install pytest
+python -m pytest
+```
+
+Os testes JavaScript em `tests/` requerem Node.js e podem ser executados no
+PowerShell com `node --test (Get-ChildItem tests\*.mjs | ForEach-Object { $_.FullName })`.

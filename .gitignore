@@ -26,7 +26,8 @@ app/static/vendor/polotno/
 *.jpeg
 
 storage/*.db
-storage/*.db-journal
+storage/*.db-*
+storage/*.sqlite*
 storage/credentials/*
 !storage/credentials/.gitkeep
 storage/clips_raw/*
