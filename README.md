@@ -93,6 +93,33 @@ Em outros sistemas, crie o ambiente com `python3 -m venv .venv` e ative-o com
 `0.0.0.0`, podendo ser acessível por outros dispositivos na rede. Não o exponha
 à internet nem o utilize como servidor de produção.
 
+### IA Local Opcional (Ollama)
+
+O Ollama é **totalmente opcional**. Sem ele, o sistema continua funcionando e
+usa análise heurística com áudio, transcrição e visão conforme os sinais, as
+dependências e o perfil disponíveis. No perfil Lite, a pontuação visual não é
+utilizada.
+
+Para instalá-lo no Windows e baixar um modelo relativamente leve:
+
+```powershell
+winget install Ollama.Ollama
+ollama pull llama3.2:3b
+ollama run llama3.2:3b
+```
+
+Mantenha o serviço local ativo em `http://127.0.0.1:11434`; se ele ainda não
+estiver em execução, inicie-o com `ollama serve`. O download sozinho não
+carrega o modelo: o aplicativo consulta apenas um modelo já carregado. Use
+`ollama ps` para conferir e volte a carregá-lo caso tenha sido descarregado.
+Com a IA ativada, uma transcrição disponível e perfil diferente de Lite, o
+primeiro modelo carregado pode complementar a análise do clipe.
+
+**Configuração:** atualmente não existem variáveis no `.env` ou em `config.py`
+para o endpoint ou modelo do Ollama. O endpoint `http://127.0.0.1:11434` está
+fixado no código, e o modelo é escolhido entre os que já estão carregados;
+alterar `.env` não muda esses valores.
+
 ## Credenciais opcionais
 
 Use a aba **Publicações** para configurar as contas. Os arquivos locais ficam
