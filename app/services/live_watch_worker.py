@@ -85,8 +85,13 @@ def resolve_stream(context: MediaContext, stop: threading.Event) -> list[str]:
     cookies = []
     if context.platform == "instagram" and InstagramProvider.cookies_path.is_file():
         cookies = ["--cookies", str(InstagramProvider.cookies_path)]
+    yt_dlp_command = (
+        [sys.executable, "--cube-yt-dlp"]
+        if getattr(sys, "frozen", False)
+        else [sys.executable, "-m", "yt_dlp"]
+    )
     output = run_capture_command(
-        [sys.executable, "-m", "yt_dlp", "--no-playlist", "--socket-timeout", "15", *cookies,
+        [*yt_dlp_command, "--no-playlist", "--socket-timeout", "15", *cookies,
          "-f", "best[protocol*=m3u8][vcodec^=avc1]/best[protocol*=m3u8]/best/bestvideo+bestaudio",
          "-g", "--", source],
         stop, 60,

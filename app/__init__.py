@@ -1,5 +1,8 @@
 """Inicialização da aplicação Flask."""
 
+from pathlib import Path
+import sys
+
 from flask import Flask, Response, jsonify, request
 
 from app.database import init_db
@@ -30,7 +33,10 @@ _PRO_ENDPOINTS = {
 
 def create_app() -> Flask:
     """Cria e configura a aplicação Flask."""
-    app = Flask(__name__)
+    if getattr(sys, "frozen", False):
+        app = Flask(__name__, root_path=str(Path(getattr(sys, "_MEIPASS")) / "app"))
+    else:
+        app = Flask(__name__)
     app.register_blueprint(main_bp)
     app.register_blueprint(studio_bp)
     app.register_blueprint(services_bp)

@@ -300,7 +300,11 @@ class ChatAnalyzer:
         }
 
     def _collect_youtube(self, video_id: str, stop: threading.Event) -> None:
-        command = [sys.executable, "-u", str(Path(__file__).with_name("youtube_chat_stream.py")), video_id]
+        command = (
+            [sys.executable, "--cube-youtube-chat", video_id]
+            if getattr(sys, "frozen", False)
+            else [sys.executable, "-u", str(Path(__file__).with_name("youtube_chat_stream.py")), video_id]
+        )
         while not stop.is_set():
             try:
                 with tempfile.TemporaryDirectory(prefix="cube-chat-") as directory, tempfile.TemporaryFile() as errors:

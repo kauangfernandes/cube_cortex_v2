@@ -94,6 +94,37 @@ Em outros sistemas, crie o ambiente com `python3 -m venv .venv` e ative-o com
 `0.0.0.0`, podendo ser acessível por outros dispositivos na rede. Não o exponha
 à internet nem o utilize como servidor de produção.
 
+### Executável Windows
+
+Em Windows, crie e ative um ambiente virtual com as dependências do projeto e
+instale o PyInstaller; depois execute o script na raiz:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt pyinstaller
+.\build_exe.ps1
+```
+
+Distribua a pasta inteira `dist\CubeCortexV2`, não apenas o arquivo
+`CubeCortexV2.exe`. O diretório deve permitir escrita: o SQLite, os clipes e
+as credenciais são armazenados em `storage\` ao lado do executável. O pacote
+não inclui FFmpeg ou ffprobe; instale ambos no `PATH` do computador de destino.
+Modelos de IA podem exigir download e a aceleração GPU depende do ambiente.
+
+Se existir um `.env` na raiz durante o build, ele será incluído no pacote.
+**Não distribua segredos, tokens ou credenciais:** remova-os antes de gerar
+um pacote para terceiros. Um `.env` colocado ao lado do executável tem
+prioridade sobre o arquivo incluído; variáveis de ambiente já definidas
+continuam tendo prioridade. Para impedir a abertura automática do navegador,
+defina `CUBE_CORTEX_NO_BROWSER=1` no ambiente ou nesse `.env`.
+
+O executável usa HTTP, sem depuração nem recarregador, mas ainda escuta em
+`0.0.0.0`; não o exponha à internet. A atualização por Git não funciona no
+executável: instale um novo pacote preservando a pasta `storage\` e o `.env`
+local. Para evitar sobrescrever dados, o script recusa gerar uma nova versão
+se `dist\CubeCortexV2` já existir; mova ou renomeie o pacote anterior primeiro.
+
 ### Atualização pelo Git
 
 Em uma cópia clonada com Git e remoto `origin` configurado, o estúdio verifica
