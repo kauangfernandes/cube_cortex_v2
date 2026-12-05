@@ -40,6 +40,11 @@
             </nav>
 
             <div class="topbar-actions">
+                <button class="icon-button header-toggle" id="check-updates" type="button"
+                        aria-label="Verificar atualizações" title="Verificar atualizações">
+                    <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                    <span>Atualizar</span>
+                </button>
                 <button class="icon-button header-toggle" data-ai-toggle type="button"
                         aria-label="Alternar IA sob demanda" aria-pressed="false" title="IA sob demanda">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -672,6 +677,20 @@
         </section>
     </div>
     <div class="toast-region" id="toast-container" role="status" aria-live="polite"></div>
+    <dialog id="update-modal" class="update-modal" aria-labelledby="update-title">
+        <span class="update-badge">Nova versão disponível</span>
+        <h2 id="update-title">Atualize o Cube Cortex</h2>
+        <p id="update-version" class="update-version"></p>
+        <h3>Novidades</h3>
+        <ul id="update-commits" class="update-commits"></ul>
+        <p id="update-warning" class="update-warning" hidden></p>
+        <p class="update-note">Ao reiniciar, capturas e outras tarefas em andamento serão interrompidas. Salve seu trabalho antes de atualizar.</p>
+        <p id="update-feedback" class="inline-feedback" role="status" aria-live="polite"></p>
+        <div class="update-actions">
+            <button type="button" class="secondary-button" id="update-dismiss">Agora não</button>
+            <button type="button" class="primary-button" id="update-apply">Atualizar Agora</button>
+        </div>
+    </dialog>
     <dialog id="channel-delete-modal" class="channel-delete-modal" aria-labelledby="channel-delete-title" aria-describedby="channel-delete-description channel-delete-warning">
         <h2 id="channel-delete-title">Remover canal?</h2>
         <p id="channel-delete-description"></p>

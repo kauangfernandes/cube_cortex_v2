@@ -1,7 +1,9 @@
 """Endpoints JSON para recursos, IA, chat e hashtags."""
 
+import ipaddress
 import sqlite3
 from typing import Any
+from urllib.parse import urlsplit
 
 from flask import Blueprint, Response, jsonify, request
 
@@ -10,12 +12,14 @@ from app.services.ai_manager import AIManager
 from app.services.chat_analyzer import ChatAnalyzer
 from app.services.hashtag_analyzer import HashtagAnalyzer
 from app.services.resource_monitor import ResourceMonitor
+from app.services.update_service import UpdateError, UpdateService
 
 services_bp = Blueprint("services", __name__)
 _resource_monitor = ResourceMonitor()
 _ai_manager = AIManager()
 _chat_analyzer = ChatAnalyzer()
 _hashtag_analyzer = HashtagAnalyzer()
+_update_service = UpdateService()
 
 
 def _error(message: str, status_code: int, code: str) -> tuple[Response, int]:
@@ -65,11 +69,47 @@ def get_resources() -> tuple[Response, int]:
                     "ai_enabled": _get_setting("ai_enabled", "0") == "1",
                     "auto_edit_on_capture": _get_setting("auto_edit_on_capture", "0") == "1",
                     "chat_analysis_enabled": _get_setting("chat_analysis_enabled", "0") == "1",
+                    "instance_id": _update_service.instance_id,
                 },
             }
         ), 200
     except Exception as exc:
         return _error(f"Não foi possível consultar os recursos: {exc}", 500, "resource_error")
+
+
+def _update_request_is_local() -> bool:
+    try:
+        local_address = ipaddress.ip_address(request.remote_addr or "").is_loopback
+    except ValueError:
+        local_address = False
+    hostname = urlsplit(request.host_url).hostname
+    return local_address and hostname in {"localhost", "127.0.0.1", "::1"}
+
+
+@services_bp.get("/api/system/updates")
+def get_updates() -> tuple[Response, int]:
+    result = _update_service.check_for_updates(force=request.args.get("force") == "1")
+    result.pop("_has_upstream", None)
+    if result.get("can_auto_update") and not _update_request_is_local():
+        result["can_auto_update"] = False
+        result["reason"] = "A atualização automática está disponível apenas no computador local."
+    return jsonify({"status": "ok", "data": result}), 200
+
+
+@services_bp.post("/api/system/updates/apply")
+def apply_updates() -> tuple[Response, int]:
+    if (
+        not _update_request_is_local()
+        or request.headers.get("Origin") != request.host_url.rstrip("/")
+        or request.headers.get("X-Cube-Update") != "1"
+    ):
+        return _error("A atualização só pode ser iniciada pela interface local.", 403, "update_forbidden")
+    try:
+        result = _update_service.apply_update()
+        _update_service.schedule_restart()
+        return jsonify({"status": "ok", "data": result}), 200
+    except UpdateError as exc:
+        return _error(str(exc), 409, "update_error")
 
 
 @services_bp.post("/api/system/profile")

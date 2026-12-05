@@ -93,6 +93,31 @@ Em outros sistemas, crie o ambiente com `python3 -m venv .venv` e ative-o com
 `0.0.0.0`, podendo ser acessível por outros dispositivos na rede. Não o exponha
 à internet nem o utilize como servidor de produção.
 
+### Atualização pelo Git
+
+Em uma cópia clonada com Git e remoto `origin` configurado, o estúdio verifica
+atualizações em segundo plano e apresenta as novidades disponíveis. A verificação
+é armazenada por cinco minutos; use **Atualizar** no cabeçalho para verificar
+novamente. Uma versão dispensada permanece oculta até surgir outro commit ou
+até a verificação manual.
+
+**Atualizar Agora** exige acesso pela interface no próprio computador e uma
+branch que possa avançar sem merge, sem alterações locais em arquivos
+rastreados. O aplicativo usa `git pull --ff-only`, instala dependências apenas
+se `requirements.txt` mudou e reinicia o servidor após responder à solicitação.
+O remoto Git deve ser confiável: atualizar pode instalar e executar código dele.
+Salve seu trabalho e encerre capturas, edições e publicações em andamento antes
+de atualizar, pois o reinício as interrompe. Arquivos não rastreados também
+podem impedir o pull se entrarem em conflito com os arquivos remotos.
+Para permitir esse reinício controlado, o recarregador automático do Flask está
+desativado: reinicie o servidor manualmente após alterações durante o desenvolvimento.
+
+Se a instalação das dependências falhar depois do pull, o código já poderá ter
+sido atualizado. No ambiente Python do aplicativo, execute
+`python -m pip install -r requirements.txt` e reinicie o servidor manualmente.
+Sem Git, remoto compatível ou conexão, a verificação automática não interrompe
+o uso do estúdio.
+
 ### IA Local Opcional (Ollama)
 
 O Ollama é **totalmente opcional**. Sem ele, o sistema continua funcionando e

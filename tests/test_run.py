@@ -24,5 +24,5 @@ class ServerStartupTests(unittest.TestCase):
             runpy.run_path(str(run_path), run_name="__main__")
 
         app_module.create_app.return_value.run.assert_called_once_with(
-            host="0.0.0.0", port=5000, debug=True, threaded=True
+            host="0.0.0.0", port=5000, debug=True, threaded=True, use_reloader=False
         )

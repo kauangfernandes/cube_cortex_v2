@@ -2712,6 +2712,78 @@ h2 {
     line-height: 1.5;
 }
 
+.update-modal {
+    width: min(520px, calc(100% - 32px));
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 26px;
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    background: #111621;
+    color: var(--text);
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.6);
+}
+
+.update-modal::backdrop {
+    background: rgba(3, 5, 9, 0.82);
+    backdrop-filter: blur(9px);
+}
+
+.update-badge {
+    display: inline-block;
+    padding: 5px 10px;
+    border: 1px solid rgba(0, 229, 255, 0.3);
+    border-radius: 999px;
+    background: var(--cyan-soft);
+    color: var(--cyan);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.update-modal h2 {
+    margin: 14px 0 6px;
+    font-size: 21px;
+}
+
+.update-modal h3 {
+    margin: 20px 0 8px;
+    font-size: 14px;
+}
+
+.update-version,
+.update-note {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.update-commits {
+    display: grid;
+    gap: 7px;
+    padding-left: 20px;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+.update-warning {
+    padding: 12px;
+    border: 1px solid rgba(255, 190, 90, 0.35);
+    border-radius: 8px;
+    background: rgba(255, 190, 90, 0.08);
+    color: #ffd18a;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.update-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 20px;
+}
+
 .channel-delete-warning {
     padding: 12px;
     border: 1px solid rgba(255, 109, 131, 0.35);

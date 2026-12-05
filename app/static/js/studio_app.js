@@ -10,6 +10,7 @@ import { initializePublications, refreshPublications, sendClipToPublications } f
 import { renderTopClips } from "./top_clips.js";
 import { filterLibraryClips, matchesClipFilters, readClipPreferences, saveClipPreferences } from "./clips_preferences.js";
 import { initializeGameplayCapture } from "./gameplay_capture_ui.js";
+import { initializeUpdateUI } from "./update_ui.js";
 
 const clipPreferences = readClipPreferences(document.cookie);
 
@@ -2512,4 +2513,5 @@ window.setInterval(() => void pollLiveAlerts(), 5_000);
 initializeHashtagAnalyzer();
 initializeTelemetry();
 initializeToasts();
+initializeUpdateUI({ requestJson, notify: showToast });
 void initializeRecentChannels();
