@@ -34,7 +34,8 @@ def compose_clip(clip_id: int, expected_areas: str | None = None, job_id: str | 
     """Renderiza do original e vincula a saída somente se o clipe não mudou."""
     with DatabaseManager() as connection:
         row = connection.execute(
-            "SELECT file_path, edited_video_path, frame_areas_json, gameplay_render_job_id FROM clips WHERE id = ?",
+            "SELECT file_path, edited_video_path, layout_video_path, frame_areas_json, gameplay_render_job_id "
+            "FROM clips WHERE id = ?",
             (clip_id,),
         ).fetchone()
     if row is None:
@@ -54,12 +55,18 @@ def compose_clip(clip_id: int, expected_areas: str | None = None, job_id: str | 
     try:
         with DatabaseManager() as connection:
             result = connection.execute(
-                """UPDATE clips SET edited_video_path = ?, edited_file_path = ?,
+                """UPDATE clips SET layout_video_path = ?, layout_preset_json = ?,
+                   edited_video_path = CASE WHEN edited_video_path IS NULL OR edited_video_path IS layout_video_path
+                                            THEN ? ELSE edited_video_path END,
+                   edited_file_path = CASE WHEN edited_video_path IS NULL OR edited_video_path IS layout_video_path
+                                           THEN ? ELSE edited_file_path END,
                    status = CASE WHEN status = 'published' THEN status ELSE 'edited' END
-                   WHERE id = ? AND file_path = ? AND edited_video_path IS ? AND frame_areas_json = ?
+                   WHERE id = ? AND file_path = ? AND edited_video_path IS ? AND layout_video_path IS ?
+                     AND frame_areas_json = ?
                      AND gameplay_render_job_id IS ?""",
-                (str(output.resolve()), str(output.resolve()), clip_id, row["file_path"],
-                 row["edited_video_path"], row["frame_areas_json"], row["gameplay_render_job_id"]),
+                (str(output.resolve()), row["frame_areas_json"], str(output.resolve()), str(output.resolve()),
+                 clip_id, row["file_path"], row["edited_video_path"], row["layout_video_path"],
+                 row["frame_areas_json"], row["gameplay_render_job_id"]),
             )
             if result.rowcount != 1:
                 raise RuntimeError("O clipe mudou durante a composição; tente novamente.")

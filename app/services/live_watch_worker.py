@@ -349,13 +349,13 @@ class LiveWatchWorker:
                         )
                         if not result.rowcount:
                             continue
+                if gameplay:
+                    compose_clip(clip_id, frame_areas, job_id)
                 if auto_edit:
                     if gameplay:
                         AutoEditorService().auto_edit_clip(clip_id, expected_gameplay_job_id=job_id)
                     else:
                         AutoEditorService().auto_edit_clip(clip_id)
-                elif gameplay:
-                    compose_clip(clip_id, frame_areas, job_id)
                 if gameplay:
                     with DatabaseManager() as connection:
                         connection.execute(

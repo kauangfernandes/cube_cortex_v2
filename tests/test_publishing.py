@@ -371,6 +371,8 @@ class PublishRouteTests(unittest.TestCase):
                     thumbnail_path TEXT,
                     edited_video_path TEXT,
                     edited_file_path TEXT,
+                    layout_video_path TEXT,
+                    layout_preset_json TEXT,
                     frame_areas_json TEXT,
                     gameplay_render_status TEXT,
                     gameplay_render_error TEXT,

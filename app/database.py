@@ -72,6 +72,8 @@ def init_db() -> None:
                 file_path TEXT,
                 edited_video_path TEXT,
                 edited_file_path TEXT,
+                layout_video_path TEXT,
+                layout_preset_json TEXT,
                 frame_areas_json TEXT,
                 gameplay_render_status TEXT,
                 gameplay_render_error TEXT,
@@ -159,6 +161,7 @@ def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:
     for column, column_type in (
         ("description", "TEXT"), ("ai_summary", "TEXT"), ("edited_video_path", "TEXT"),
         ("edited_file_path", "TEXT"), ("frame_areas_json", "TEXT"),
+        ("layout_video_path", "TEXT"), ("layout_preset_json", "TEXT"),
         ("gameplay_render_status", "TEXT"), ("gameplay_render_error", "TEXT"),
         ("gameplay_render_job_id", "TEXT"),
         ("gameplay_crop_json", "TEXT"), ("facecam_crop_json", "TEXT"),

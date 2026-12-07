@@ -17,83 +17,111 @@ export function initializeGameplayCapture({ requestJson, notify }) {
     const select = document.querySelector("#capture-select-areas");
     const disable = document.querySelector("#capture-disable-preset");
     const status = document.querySelector("#capture-layout-status");
+    const monitorControls = document.querySelector("#capture-monitor-controls");
+    const monitorEdit = document.querySelector("#capture-monitor-edit");
+    const monitorToggle = document.querySelector("#capture-monitor-toggle");
     let channelId = null;
     let revision = 0;
+    let contextRevision = 0;
     let sourceKind = null;
     let sourceKey = null;
     let areas = copyAreas(DEFAULT_AREAS);
     let saved = null;
+    let closeEditor = null;
+    let saving = false;
+    let loadError = null;
 
     function render() {
         select.hidden = style.value !== "gameplay";
         select.disabled = !channelId || !sourceKind;
         disable.hidden = !saved?.enabled;
-        status.textContent = saved?.enabled
+        monitorControls.hidden = sourceKind !== "live" || !channelId;
+        monitorEdit.disabled = style.disabled || saving;
+        monitorToggle.disabled = style.disabled || saving;
+        monitorToggle.setAttribute("aria-pressed", String(Boolean(saved?.enabled)));
+        monitorToggle.textContent = saved?.enabled ? "Desativar modelo" : "Ativar modelo";
+        status.textContent = loadError || (saved?.enabled
             ? "Preset Gameplay ativo para capturas automáticas deste canal."
-            : "Captura automática usa tela cheia até salvar um preset do canal.";
+            : "Captura automática usa tela cheia até salvar um preset do canal.");
     }
 
     style.addEventListener("change", render);
-    disable.addEventListener("click", async () => {
+    async function setEnabled(enabled) {
         if (!channelId || !saved) return;
         const id = channelId;
+        const current = revision;
+        let failure = null;
+        saving = true;
         disable.disabled = true;
+        render();
         try {
             const result = await requestJson(`/api/studio/channels/${id}/gameplay-layout`, {
-                method: "POST", body: JSON.stringify({ ...saved, enabled: false }),
+                method: "POST", body: JSON.stringify({ ...saved, enabled }),
             });
-            if (channelId === id) {
+            if (channelId === id && revision === current) {
                 saved = result.layout;
+                loadError = null;
+                style.value = enabled ? "gameplay" : "fullscreen";
                 render();
+                notify(enabled ? "Modelo de captura ativado." : "Modelo de captura desativado.");
             }
-            notify("Gameplay automático desativado.");
         } catch (error) {
+            failure = error.message;
             notify(error.message, "error");
         } finally {
+            saving = false;
             disable.disabled = false;
+            render();
+            if (failure && channelId === id && revision === current) status.textContent = failure;
         }
+    }
+    disable.addEventListener("click", () => setEnabled(false));
+    monitorToggle.addEventListener("click", () => {
+        if (!saved) {
+            select.click();
+            return;
+        }
+        return setEnabled(!saved.enabled);
     });
+    monitorEdit.addEventListener("click", () => select.click());
 
     select.addEventListener("click", () => {
-        if (!channelId) return;
+        if (!channelId || !sourceKind || style.disabled || closeEditor) return;
         const id = channelId;
         const kind = sourceKind;
         const key = sourceKey;
+        const editorRevision = contextRevision;
         const draft = copyAreas(areas);
         const overlay = document.createElement("div");
-        overlay.className = "editor-overlay";
+        overlay.className = "capture-monitor-overlay";
         overlay.innerHTML = `
-            <section class="gameplay-modal capture-areas-modal" role="dialog" aria-modal="true" aria-labelledby="capture-areas-title">
-                <header class="editor-modal-header">
-                    <h2 id="capture-areas-title">Selecionar Áreas (Cam &amp; Gameplay)</h2>
-                    <button class="btn-icon-close" type="button" data-close aria-label="Fechar">×</button>
-                </header>
-                <div class="capture-areas-content">
-                    <p>Arraste as áreas e use a alça para redimensionar. As setas também permitem mover ou redimensionar.</p>
-                    <div class="capture-presets">
-                        <button class="secondary-button" type="button" data-preset="bottom-left">Cam Inf. Esquerdo</button>
-                        <button class="secondary-button" type="button" data-preset="top-left">Cam Sup. Esquerdo</button>
-                        <button class="secondary-button" type="button" data-preset="bottom-right">Cam Inf. Direito</button>
-                    </div>
+            <section class="capture-monitor-editor" aria-label="Editor de áreas de captura">
+                <div class="capture-monitor-canvas">
                     <div class="gameplay-source capture-frame">
                         <img alt="Frame atual do conteúdo para seleção das áreas">
                         <div class="gameplay-selection game-area" data-area="gameplay_rect" tabindex="0" aria-label="Área Gameplay"><span>Área Gameplay</span><button type="button" data-resize aria-label="Redimensionar área Gameplay"></button></div>
                         <div class="gameplay-selection camera-area" data-area="cam_rect" tabindex="0" aria-label="Área Facecam"><span>Área Facecam</span><button type="button" data-resize aria-label="Redimensionar área Facecam"></button></div>
                     </div>
                 </div>
-                <footer class="gameplay-footer capture-areas-footer">
+                <div class="capture-monitor-toolbar">
+                    <button class="secondary-button" type="button" data-preset="bottom-left">Cam inf. esq.</button>
+                    <button class="secondary-button" type="button" data-preset="top-left">Cam sup. esq.</button>
+                    <button class="secondary-button" type="button" data-preset="bottom-right">Cam inf. dir.</button>
                     <p class="editor-status" role="status" aria-live="polite">Carregando frame atual…</p>
-                    <button class="secondary-button" type="button" data-save disabled>Salvar Preset do Canal</button>
-                    <button class="primary-button" type="button" data-use disabled>Usar na captura</button>
-                </footer>
+                    <button class="secondary-button" type="button" data-save disabled>Salvar e ativar</button>
+                    <button class="primary-button" type="button" data-use disabled>Usar nesta captura</button>
+                    <button class="secondary-button" type="button" data-close>Cancelar</button>
+                </div>
             </section>`;
-        document.querySelector("#editor-modal-root").append(overlay);
+        document.querySelector("#player-frame").append(overlay);
+        const canvas = overlay.querySelector(".capture-monitor-canvas");
         const frame = overlay.querySelector(".capture-frame");
         const image = frame.querySelector("img");
         const message = overlay.querySelector(".editor-status");
         const use = overlay.querySelector("[data-use]");
         const save = overlay.querySelector("[data-save]");
         let busy = false;
+        const observer = new ResizeObserver(() => fitFrame());
         const draw = () => overlay.querySelectorAll("[data-area]").forEach((box) => {
             const rect = draft[box.dataset.area];
             Object.assign(box.style, {
@@ -101,16 +129,19 @@ export function initializeGameplayCapture({ requestJson, notify }) {
                 width: `${rect.w * 100}%`, height: `${rect.h * 100}%`,
             });
         });
-        const close = () => {
-            if (busy) return;
+        const close = (force = false) => {
+            if (busy && force !== true) return;
             document.removeEventListener("keydown", onKey);
+            window.removeEventListener("resize", fitFrame);
+            observer.disconnect();
             overlay.remove();
-            select.focus();
+            closeEditor = null;
+            if (force !== true) (sourceKind === "live" ? monitorEdit : select).focus();
         };
+        closeEditor = close;
         const onKey = (event) => { if (event.key === "Escape") close(); };
         document.addEventListener("keydown", onKey);
         overlay.querySelector("[data-close]").addEventListener("click", close);
-        overlay.addEventListener("click", (event) => { if (event.target === overlay) close(); });
         overlay.querySelectorAll("[data-preset]").forEach((button) => {
             button.addEventListener("click", () => {
                 const rect = draft.cam_rect;
@@ -169,25 +200,36 @@ export function initializeGameplayCapture({ requestJson, notify }) {
                 box.addEventListener("pointercancel", end);
             });
         });
+        const fitFrame = () => {
+            if (!image.naturalWidth || !image.naturalHeight) return;
+            const bounds = canvas.getBoundingClientRect();
+            const scale = Math.min(bounds.width / image.naturalWidth, bounds.height / image.naturalHeight);
+            frame.style.width = `${image.naturalWidth * scale}px`;
+            frame.style.height = `${image.naturalHeight * scale}px`;
+        };
+        window.addEventListener("resize", fitFrame);
+        observer.observe(canvas);
         image.addEventListener("load", () => {
-            frame.style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
+            fitFrame();
             use.disabled = false;
             save.disabled = false;
-            message.textContent = "Ajuste as áreas sobre o frame original.";
+            message.textContent = "Arraste ou use as setas; a alça redimensiona.";
         });
         image.addEventListener("error", () => {
             message.textContent = "Não foi possível carregar o frame. Verifique a fonte e tente novamente.";
         });
         use.addEventListener("click", () => {
-            if (channelId !== id || sourceKind !== kind || sourceKey !== key) {
+            if (channelId !== id || sourceKind !== kind || sourceKey !== key || contextRevision !== editorRevision) {
                 message.textContent = "O canal mudou; abra o seletor novamente.";
                 return;
             }
             areas = copyAreas(draft);
+            style.value = "gameplay";
+            render();
             close();
         });
         save.addEventListener("click", async () => {
-            if (channelId !== id || sourceKind !== kind || sourceKey !== key) {
+            if (channelId !== id || sourceKind !== kind || sourceKey !== key || contextRevision !== editorRevision) {
                 message.textContent = "O canal mudou; abra o seletor novamente.";
                 return;
             }
@@ -198,11 +240,13 @@ export function initializeGameplayCapture({ requestJson, notify }) {
                 const result = await requestJson(`/api/studio/channels/${id}/gameplay-layout`, {
                     method: "POST", body: JSON.stringify({ ...draft, enabled: true }),
                 });
-                if (channelId !== id || sourceKind !== kind || sourceKey !== key) {
+                if (channelId !== id || sourceKind !== kind || sourceKey !== key || contextRevision !== editorRevision) {
                     throw new Error("O conteúdo mudou; abra o seletor novamente.");
                 }
                 saved = result.layout;
+                loadError = null;
                 areas = copyAreas(saved);
+                style.value = "gameplay";
                 render();
                 busy = false;
                 close();
@@ -221,15 +265,23 @@ export function initializeGameplayCapture({ requestJson, notify }) {
 
     return {
         async activate(id, context) {
-            sourceKind = context?.is_live ? "live" : context?.content_type === "vod" ? "vod" : null;
-            sourceKey = context?.stream_or_video_url || null;
+            const nextKind = context?.is_live ? "live" : context?.content_type === "vod" ? "vod" : null;
+            const nextKey = context?.stream_or_video_url || null;
+            if (id !== channelId || nextKind !== sourceKind || nextKey !== sourceKey) {
+                contextRevision += 1;
+                if (closeEditor) closeEditor(true);
+            }
+            sourceKind = nextKind;
+            sourceKey = nextKey;
             if (channelId === id) {
                 render();
                 return;
             }
             const current = ++revision;
+            if (closeEditor) closeEditor(true);
             channelId = id;
             saved = null;
+            loadError = null;
             areas = copyAreas(DEFAULT_AREAS);
             style.value = "fullscreen";
             style.disabled = Boolean(id);
@@ -246,11 +298,14 @@ export function initializeGameplayCapture({ requestJson, notify }) {
                 render();
             } catch (error) {
                 if (revision === current) {
-                    status.textContent = `Não foi possível carregar o preset: ${error.message}`;
-                    notify(status.textContent, "error");
+                    loadError = `Não foi possível carregar o preset: ${error.message}`;
+                    notify(loadError, "error");
                 }
             } finally {
-                if (revision === current) style.disabled = false;
+                if (revision === current) {
+                    style.disabled = false;
+                    render();
+                }
             }
         },
         captureOptions() {

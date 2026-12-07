@@ -88,6 +88,16 @@ def _serialize_clip(row: sqlite3.Row) -> dict:
     original = None if legacy_edited else _media_url(path)
     edited = _media_url(row["edited_video_path"]) or (_media_url(path) if legacy_edited else None)
     cover = _media_url(row["thumbnail_path"])
+    layout_url = _media_url(row["layout_video_path"])
+    layout_clip = None
+    if layout_url and row["layout_preset_json"]:
+        layout_clip = {
+            "path": row["layout_video_path"],
+            "url": layout_url,
+            "preset": normalize_frame_areas(json.loads(row["layout_preset_json"])),
+            "width": 1080,
+            "height": 1920,
+        }
     return {
         "id": int(row["id"]),
         "channel": {"id": row["channel_id"], "name": channel_name,
@@ -103,6 +113,7 @@ def _serialize_clip(row: sqlite3.Row) -> dict:
         "analysis_summary": row["analysis_summary"],
         "media": {"original_video": original, "edited_video": edited, "cover_image": cover,
                   "gameplay_crop": gameplay, "facecam_crop": facecam, "frame_areas": areas},
+        "layout_clip": layout_clip,
         "gameplay_render_status": row["gameplay_render_status"],
         "gameplay_render_error": row["gameplay_render_error"],
         "channel_id": row["channel_id"], "channel_name": channel_name,
@@ -184,7 +195,7 @@ def _delete_clips(ids: list[int]) -> tuple[Response, int]:
             clips = []
             for clip_id in ids:
                 clip = connection.execute(
-                    "SELECT id, file_path, edited_video_path, thumbnail_path FROM clips WHERE id = ?",
+                    "SELECT id, file_path, edited_video_path, layout_video_path, thumbnail_path FROM clips WHERE id = ?",
                     (clip_id,),
                 ).fetchone()
                 if clip is None:

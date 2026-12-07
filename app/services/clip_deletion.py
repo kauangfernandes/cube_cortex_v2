@@ -10,7 +10,7 @@ from flask import current_app
 
 def stage_clip_files(connection: sqlite3.Connection, clips: list[sqlite3.Row],
                      roots: tuple[Path, ...], backups: list[tuple[Path, Path]]) -> None:
-    columns = ("file_path", "edited_video_path", "thumbnail_path")
+    columns = ("file_path", "edited_video_path", "layout_video_path", "thumbnail_path")
     roots = tuple(root.resolve() for root in roots)
     paths: set[Path] = set()
     ids = {int(clip["id"]) for clip in clips}
@@ -26,7 +26,7 @@ def stage_clip_files(connection: sqlite3.Connection, clips: list[sqlite3.Row],
                 raise ValueError(f"Caminho de clipe não é um arquivo: {source}")
             if resolved.exists():
                 paths.add(resolved)
-    for other in connection.execute("SELECT id, file_path, edited_video_path, thumbnail_path FROM clips"):
+    for other in connection.execute("SELECT id, file_path, edited_video_path, layout_video_path, thumbnail_path FROM clips"):
         if int(other["id"]) in ids:
             continue
         for column in columns:

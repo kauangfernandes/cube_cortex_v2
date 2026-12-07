@@ -111,6 +111,196 @@ class GameplayFrameComposerTests(unittest.TestCase):
             self.assertEqual((stream["width"], stream["height"]), (1080, 1920))
 
 
+class CaptureVariantTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.raw = self.root / "clips_raw"
+        self.edited = self.root / "clips_edited"
+        self.thumbs = self.root / "thumbnails"
+        self.raw.mkdir()
+        self.edited.mkdir()
+        self.thumbs.mkdir()
+        self.source = self.raw / "original.mp4"
+        self.source.write_bytes(b"original")
+        self.previous_edit = self.edited / "existing.mp4"
+        self.previous_edit.write_bytes(b"existing edit")
+        self.factory = lambda: DatabaseManager(self.root / "test.db")
+        with patch("app.database.DatabaseManager", self.factory):
+            init_db()
+        for module, name, value in (
+            (studio_routes, "DatabaseManager", self.factory),
+            (clips_routes, "DatabaseManager", self.factory),
+            (gameplay_capture, "DatabaseManager", self.factory),
+            (live_watch_worker, "DatabaseManager", self.factory),
+            (gameplay_capture, "CLIPS_RAW_DIR", self.raw),
+            (gameplay_capture, "CLIPS_EDITED_DIR", self.edited),
+            (live_watch_worker, "CLIPS_RAW_DIR", self.raw),
+            (live_watch_worker, "THUMBS_DIR", self.thumbs),
+            (clips_routes, "CLIPS_RAW_DIR", self.raw),
+            (clips_routes, "CLIPS_EDITED_DIR", self.edited),
+            (clips_routes, "STORAGE_DIR", self.root),
+            (clips_routes, "_MEDIA_DIRECTORIES", {"clips_raw": self.raw, "clips_edited": self.edited}),
+        ):
+            patcher = patch.object(module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        with self.factory() as connection:
+            self.channel_id = connection.execute(
+                "INSERT INTO channels (platform, channel_name, channel_handle) VALUES ('youtube', 'Canal', 'creator')"
+            ).lastrowid
+            self.clip_id = connection.execute(
+                "INSERT INTO clips (channel_id, source_type, title, file_path, edited_video_path, edited_file_path) "
+                "VALUES (?, 'live', 'Original', ?, ?, ?)",
+                (self.channel_id, str(self.source), str(self.previous_edit), str(self.previous_edit)),
+            ).lastrowid
+        self.areas = {"cam_rect": {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.3},
+                      "gameplay_rect": {"x": 0, "y": 0, "w": 1, "h": 1}, "split_ratio": 0.35}
+        app = Flask(__name__)
+        app.register_blueprint(studio_routes.studio_bp)
+        app.register_blueprint(clips_routes.clips_bp)
+        self.client = app.test_client()
+
+    def test_channel_preset_is_validated_and_disabled_layout_is_ignored(self):
+        url = f"/api/studio/channels/{self.channel_id}/gameplay-layout"
+        self.assertIsNone(self.client.get(url).json["data"]["layout"])
+        response = self.client.post(url, json={"enabled": True, **self.areas})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(url).json["data"]["layout"]["cam_rect"], self.areas["cam_rect"])
+        self.assertEqual(self.client.post(url, json={
+            "enabled": True, **self.areas, "cam_rect": {"x": 0.9, "y": 0, "w": 0.2, "h": 1},
+        }).status_code, 400)
+        self.assertEqual(self.client.post(url, json={"enabled": False, **self.areas}).status_code, 200)
+        with self.factory() as connection:
+            self.assertIsNone(gameplay_capture.channel_frame_areas(connection, self.channel_id))
+
+    def test_manual_capture_uses_enabled_channel_preset(self):
+        self.client.post(f"/api/studio/channels/{self.channel_id}/gameplay-layout",
+                         json={"enabled": True, **self.areas})
+        payload = {
+            "source_url": "https://example.test/video", "source_type": "vod", "title": "Original",
+            "start_sec": 0, "end_sec": 1, "channel_id": self.channel_id,
+        }
+        with patch.object(studio_routes._video_engine, "create_manual_clip", return_value={"id": self.clip_id}), \
+             patch.object(studio_routes._live_engine.watch_worker, "_schedule_auto_edit", return_value=True) as schedule:
+            response = self.client.post("/api/studio/clip/manual", json=payload)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json["data"]["media"]["frame_areas"]["cam_rect"], self.areas["cam_rect"])
+        schedule.assert_called_once()
+
+    def test_composition_attaches_variant_without_replacing_existing_edit(self):
+        normalized = gameplay_capture.normalize_frame_areas(self.areas)
+        serialized = json.dumps(normalized)
+        with self.factory() as connection:
+            connection.execute("UPDATE clips SET frame_areas_json = ? WHERE id = ?", (serialized, self.clip_id))
+
+        def render(source, output, areas):
+            self.assertEqual(source, self.source.resolve())
+            self.assertEqual(areas, normalized)
+            output.write_bytes(b"variant")
+            return output
+
+        with patch.object(gameplay_capture, "compose_gameplay_video", side_effect=render):
+            output = gameplay_capture.compose_clip(self.clip_id, serialized)
+        with self.factory() as connection:
+            changed = gameplay_capture.normalize_frame_areas({**self.areas, "split_ratio": 0.5})
+            connection.execute("UPDATE clips SET frame_areas_json = ? WHERE id = ?",
+                               (json.dumps(changed), self.clip_id))
+        clip = self.client.get("/api/clips").json["data"]["clips"][0]
+        self.assertEqual(clip["title"], "Original")
+        self.assertEqual(clip["media"]["original_video"], "/media/clips_raw/original.mp4")
+        self.assertEqual(clip["media"]["edited_video"], "/media/clips_edited/existing.mp4")
+        self.assertEqual(clip["layout_clip"], {
+            "path": str(output), "url": f"/media/clips_edited/{output.name}",
+            "preset": normalized, "width": 1080, "height": 1920,
+        })
+        self.assertEqual(self.source.read_bytes(), b"original")
+        self.assertEqual(self.previous_edit.read_bytes(), b"existing edit")
+
+    def test_removing_clip_removes_variant_without_deleting_shared_files(self):
+        variant = self.edited / "variant.mp4"
+        variant.write_bytes(b"variant")
+        with self.factory() as connection:
+            connection.execute(
+                "UPDATE clips SET layout_video_path = ?, layout_preset_json = ? WHERE id = ?",
+                (str(variant), json.dumps(self.areas), self.clip_id),
+            )
+            connection.execute(
+                "INSERT INTO clips (source_type, file_path) VALUES ('live', ?)", (str(self.source),)
+            )
+        self.assertEqual(self.client.delete(f"/api/clips/{self.clip_id}").status_code, 200)
+        self.assertFalse(variant.exists())
+        self.assertFalse(self.previous_edit.exists())
+        self.assertEqual(self.source.read_bytes(), b"original")
+
+    def test_no_layout_leaves_original_and_variant_unchanged(self):
+        clip = self.client.get("/api/clips").json["data"]["clips"][0]
+        self.assertIsNone(clip["layout_clip"])
+        self.assertEqual(clip["media"]["original_video"], "/media/clips_raw/original.mp4")
+        with self.assertRaises(ValueError):
+            gameplay_capture.compose_clip(self.clip_id)
+        with patch.object(gameplay_capture, "compose_gameplay_video") as render:
+            worker = live_watch_worker.LiveWatchWorker()
+            self.assertTrue(worker._schedule_auto_edit(self.clip_id, threading.Event()))
+            render.assert_not_called()
+        self.assertEqual(self.source.read_bytes(), b"original")
+
+    def test_composition_failure_keeps_original_and_reports_error(self):
+        with self.factory() as connection:
+            connection.execute("UPDATE clips SET frame_areas_json = ? WHERE id = ?",
+                               (json.dumps(self.areas), self.clip_id))
+        with patch.object(gameplay_capture, "compose_gameplay_video", side_effect=OSError("FFmpeg indisponível")):
+            worker = live_watch_worker.LiveWatchWorker()
+            self.assertTrue(worker._schedule_auto_edit(self.clip_id, threading.Event()))
+            live_watch_worker.LiveWatchWorker._auto_edit_queue.join()
+        clip = self.client.get("/api/clips").json["data"]["clips"][0]
+        self.assertEqual(clip["gameplay_render_status"], "failed")
+        self.assertIn("FFmpeg indisponível", clip["gameplay_render_error"])
+        self.assertIsNone(clip["layout_clip"])
+        self.assertEqual(self.source.read_bytes(), b"original")
+        self.assertEqual(self.previous_edit.read_bytes(), b"existing edit")
+
+    def test_automatic_capture_composes_variant_even_with_auto_editor_enabled(self):
+        response = self.client.post(f"/api/studio/channels/{self.channel_id}/gameplay-layout",
+                                    json={"enabled": True, **self.areas})
+        self.assertEqual(response.status_code, 200)
+        with self.factory() as connection:
+            connection.execute("UPDATE app_settings SET value = '1' WHERE key = 'auto_edit_on_capture'")
+        context = MediaContext(
+            "youtube", "live", "live-id", "Live", "Canal", "creator", "",
+            "https://example.test/live", True, 0, False, {},
+        )
+
+        def capture(command, _stop, _timeout):
+            if command[0] == "ffprobe":
+                return "30"
+            Path(command[-1]).write_bytes(b"capture")
+            return ""
+
+        def render(_source, output, _areas):
+            output.write_bytes(b"variant")
+            return output
+
+        metadata = {"viral_score": 5, "description": "", "ai_summary": "", "hashtags": []}
+        with patch.object(live_watch_worker, "run_capture_command", side_effect=capture), \
+             patch.object(gameplay_capture, "compose_gameplay_video", side_effect=render), \
+             patch.object(auto_editor.AutoEditorService, "auto_edit_clip") as auto_edit:
+            clip = live_watch_worker.save_live_clip(
+                context, self.source, 0, 30, threading.Event(), "Live", threading.Lock(),
+                automatic=True, metadata=metadata,
+            )
+            worker = live_watch_worker.LiveWatchWorker()
+            self.assertTrue(worker._schedule_auto_edit(clip["id"], threading.Event()))
+            live_watch_worker.LiveWatchWorker._auto_edit_queue.join()
+            auto_edit.assert_called_once()
+        with self.factory() as connection:
+            row = connection.execute("SELECT * FROM clips WHERE id = ?", (clip["id"],)).fetchone()
+        self.assertEqual(row["gameplay_render_status"], "done")
+        self.assertEqual(Path(row["file_path"]).read_bytes(), b"capture")
+        self.assertEqual(Path(row["layout_video_path"]).read_bytes(), b"variant")
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg e ffprobe necessários")
 class GameplayCaptureFlowTests(unittest.TestCase):
     def setUp(self):

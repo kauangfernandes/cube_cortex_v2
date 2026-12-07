@@ -14,7 +14,12 @@ para os recursos de publicação que dependem das APIs das plataformas.
   `storage/clips_raw/`. No estilo **Gameplay**, selecione visualmente áreas
   independentes para facecam e gameplay, salve um preset por canal e gere um
   derivado vertical em `storage/clips_edited/`. As áreas podem ser ajustadas e
-  o derivado pode ser gerado novamente a partir do original.
+  o derivado pode ser gerado novamente a partir do original. No **Monitor de
+  Conteúdo**, use **Editar áreas da live** para ajustar as caixas sobre um frame
+  da transmissão; **Salvar e ativar** aplica o preset aos próximos clipes do
+  canal, e **Desativar modelo** interrompe sua aplicação. A variante mantém
+  seu próprio caminho, URL e preset no campo `layout_clip` do clipe, sem
+  substituir uma edição anterior.
 - Pontuação de momentos a partir de sinais disponíveis de áudio, transcrição,
   vídeo e chat, com redistribuição dos pesos quando algum sinal não está
   disponível. A análise pode usar Ollama local como complemento opcional.

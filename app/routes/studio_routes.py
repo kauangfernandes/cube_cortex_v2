@@ -369,7 +369,7 @@ def delete_channel(channel_id: int) -> tuple[Response, int]:
             if channel is None:
                 return _error("Canal não encontrado.", 404, "channel_not_found")
             clips = connection.execute(
-                "SELECT id, file_path, edited_video_path, thumbnail_path FROM clips WHERE channel_id = ?",
+                "SELECT id, file_path, edited_video_path, layout_video_path, thumbnail_path FROM clips WHERE channel_id = ?",
                 (channel_id,),
             ).fetchall()
             if clips and request.args.get("delete_clips") != "true":

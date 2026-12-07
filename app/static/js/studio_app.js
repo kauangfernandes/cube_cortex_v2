@@ -918,7 +918,7 @@ function createClipCard(clip, viewStatus) {
         card.setAttribute("aria-label", `Editar ${clip.title || "clipe"}`);
         const open = () => openClipInEditor(clip);
         card.addEventListener("click", (event) => {
-            if (!event.target.closest("button, input")) open();
+            if (!event.target.closest("button, input, a")) open();
         });
         card.addEventListener("keydown", (event) => {
             if (event.target === card && (event.key === "Enter" || event.key === " ")) {
@@ -990,6 +990,15 @@ function createClipCard(clip, viewStatus) {
         body.append(creator);
     }
     body.append(meta);
+    if (clip.layout_clip?.url) {
+        const variant = document.createElement("a");
+        variant.href = clip.layout_clip.url;
+        variant.target = "_blank";
+        variant.rel = "noopener";
+        variant.className = "text-button";
+        variant.textContent = "Abrir variante de captura";
+        body.append(variant);
+    }
     if (["queued", "rendering", "failed"].includes(clip.gameplay_render_status)) {
         const progress = document.createElement("p");
         progress.className = "muted-copy";
