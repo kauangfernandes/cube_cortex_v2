@@ -1034,25 +1034,6 @@ class LiveWatchTests(unittest.TestCase):
             streams = live_watch_worker.resolve_stream(live_context(), threading.Event())
         self.assertEqual(streams, ["https://example.test/video", "https://example.test/audio"])
 
-    def test_frozen_resolver_invokes_bundled_yt_dlp(self) -> None:
-        with patch.object(sys, "frozen", True, create=True), \
-                patch.object(live_watch_worker, "run_capture_command", return_value="https://example.test/live.m3u8") as command:
-            streams = live_watch_worker.resolve_stream(live_context(), threading.Event())
-        self.assertEqual(streams, ["https://example.test/live.m3u8"])
-        self.assertEqual(command.call_args.args[0][:2], [sys.executable, "--cube-yt-dlp"])
-
-    def test_frozen_youtube_chat_invokes_bundled_worker(self) -> None:
-        stop = threading.Event()
-
-        def stop_process(*args, **kwargs):
-            stop.set()
-            raise OSError("Teste")
-
-        with patch.object(sys, "frozen", True, create=True), \
-                patch.object(chat_analyzer.subprocess, "Popen", side_effect=stop_process) as process:
-            chat_analyzer.ChatAnalyzer()._collect_youtube("abcdefghijk", stop)
-        self.assertEqual(process.call_args.args[0], [sys.executable, "--cube-youtube-chat", "abcdefghijk"])
-
     def test_import_does_not_load_ai_models(self) -> None:
         result = subprocess.run(
             [sys.executable, "-c",

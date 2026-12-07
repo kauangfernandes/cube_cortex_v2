@@ -1,5 +1,3 @@
-import { requireFeature } from "./license_ui.js";
-
 async function requestJson(url, options = {}) {
     const response = await fetch(url, {
         headers: { "Content-Type": "application/json", ...options.headers },
@@ -112,14 +110,12 @@ export function initializeTelemetry() {
     });
     document.querySelectorAll("[data-chat-toggle]").forEach((button) => {
         button.addEventListener("click", () => {
-            if (!requireFeature("chat_analysis")) return;
             const enabled = button.getAttribute("aria-pressed") !== "true";
             void toggleService(button, "[data-chat-toggle]", "/api/chat-analyzer/toggle", enabled);
         });
     });
     document.querySelectorAll("[data-auto-edit-toggle]").forEach((button) => {
         button.addEventListener("click", async () => {
-            if (!requireFeature("editor")) return;
             button.disabled = true;
             try {
                 const data = await requestJson("/api/auto-editor/toggle", {

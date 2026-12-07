@@ -751,7 +751,7 @@ export async function refreshPublications() {
 }
 
 export async function sendClipToPublications(clip) {
-    if (!api.setView("connections")) return;
+    api.setView("connections");
     await refreshPublications();
     if (!ui.clips.some((item) => item.id === clip.id)) {
         api.showToast("Este clipe ainda não possui vídeo disponível para publicação.", "error");

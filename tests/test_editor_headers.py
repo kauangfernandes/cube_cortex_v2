@@ -9,9 +9,31 @@ from app import create_app
 
 
 class EditorHeaderTests(unittest.TestCase):
+    def test_local_feature_routes_reach_their_handlers(self):
+        with patch("app.init_db"), patch("app.start_scheduler"):
+            app = create_app()
+            routes = (
+                ("GET", "/api/editor/frames/1", "clips.editor_frames"),
+                ("POST", "/api/clips/1/auto-edit", "clips.auto_edit_clip"),
+                ("POST", "/api/auto-editor/toggle", "services.toggle_auto_editor"),
+                ("POST", "/api/chat-analyzer/toggle", "services.toggle_chat_analyzer"),
+                ("GET", "/api/studio/live-watch/chat/stream", "studio.live_watch_chat_stream"),
+                ("GET", "/api/connections", "publish.list_connections"),
+                ("POST", "/api/publications", "publications.create_publications"),
+            )
+            for _, _, endpoint in routes:
+                self.assertIn(endpoint, app.view_functions)
+                app.view_functions[endpoint] = lambda **_kwargs: ("", 204)
+
+            client = app.test_client()
+            for method, path, _ in routes:
+                with self.subTest(path=path):
+                    response = client.open(path, method=method)
+                    self.assertEqual(response.status_code, 204)
+                    response.close()
+
     def test_isolation_headers_are_limited_to_openreel(self):
-        with tempfile.TemporaryDirectory() as root, patch("app.init_db"), patch("app.start_scheduler"), \
-                patch("app.services.license_service.has_feature", return_value=True):
+        with tempfile.TemporaryDirectory() as root, patch("app.init_db"), patch("app.start_scheduler"):
             app = create_app()
             app.static_folder = root
             directory = Path(root) / "vendor" / "openreel"

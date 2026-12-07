@@ -1,13 +1,8 @@
 """Configurações e caminhos locais do Cube Cortex v2."""
 
 from pathlib import Path
-import sys
 
-BASE_DIR: Path = (
-    Path(sys.executable).resolve().parent
-    if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parent
-)
+BASE_DIR: Path = Path(__file__).resolve().parent
 STORAGE_DIR: Path = BASE_DIR / "storage"
 DB_PATH: Path = STORAGE_DIR / "cube_cortex_v2.db"
 CLIPS_RAW_DIR: Path = STORAGE_DIR / "clips_raw"

@@ -96,16 +96,6 @@ def test_up_to_date_and_cache_force(service, commands):
     assert commands.calls.count(("git", "fetch", "origin")) == 2
 
 
-def test_frozen_package_does_not_run_git_update(service, commands, monkeypatch):
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    result = service.check_for_updates()
-    assert not result["can_auto_update"]
-    assert "executável" in result["reason"]
-    assert not commands.calls
-    with pytest.raises(UpdateError):
-        service.apply_update()
-
-
 def test_available_update_lists_commits(service, commands):
     commands.behind = 2
     result = service.check_for_updates()

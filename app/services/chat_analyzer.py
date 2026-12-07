@@ -129,8 +129,6 @@ class ChatAnalyzer:
         with self._lock:
             messages = list(self._messages)
             warning = self._warning
-        if messages and not self.is_enabled():
-            return {"recent_messages": [], "spikes": [], "chat_warning": None}
         spikes = self.analyze_chat_spikes(messages) if messages else []
         recent = [
             {
@@ -148,8 +146,6 @@ class ChatAnalyzer:
 
     def signals_for_interval(self, start: float, end: float) -> dict[str, float | int] | None:
         """Obtém agregados somente quando a coleta cobre todo o intervalo."""
-        if not self.is_enabled():
-            return None
         with self._lock:
             messages = list(self._messages)
             if (self._started_at is None or start < self._started_at or end <= start
@@ -300,11 +296,7 @@ class ChatAnalyzer:
         }
 
     def _collect_youtube(self, video_id: str, stop: threading.Event) -> None:
-        command = (
-            [sys.executable, "--cube-youtube-chat", video_id]
-            if getattr(sys, "frozen", False)
-            else [sys.executable, "-u", str(Path(__file__).with_name("youtube_chat_stream.py")), video_id]
-        )
+        command = [sys.executable, "-u", str(Path(__file__).with_name("youtube_chat_stream.py")), video_id]
         while not stop.is_set():
             try:
                 with tempfile.TemporaryDirectory(prefix="cube-chat-") as directory, tempfile.TemporaryFile() as errors:
@@ -417,14 +409,6 @@ class ChatAnalyzer:
 
     def is_enabled(self) -> bool:
         """Lê o estado da análise de chat no SQLite."""
-        from app.services.license_service import LicenseError, has_feature
-
-        try:
-            if not has_feature("chat_analysis"):
-                return False
-        except LicenseError:
-            logging.getLogger(__name__).exception("Não foi possível verificar a licença de análise de chat.")
-            return False
         with DatabaseManager() as connection:
             row = connection.execute(
                 "SELECT value FROM app_settings WHERE key = 'chat_analysis_enabled'"

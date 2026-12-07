@@ -4,10 +4,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .vscode/
-build/
-dist/
-*.spec
-!build_exe.spec
 app/static/vendor/konva-src/
 app/static/vendor/openreel-src/
 app/static/vendor/openreel/
@@ -32,8 +28,6 @@ app/static/vendor/polotno/
 storage/*.db
 storage/*.db-*
 storage/*.sqlite*
-storage/license.json
-storage/license.tmp
 storage/credentials/*
 !storage/credentials/.gitkeep
 storage/clips_raw/*

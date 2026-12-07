@@ -40,7 +40,6 @@
             </nav>
 
             <div class="topbar-actions">
-                <button class="license-plan" id="license-plan" type="button">Plano Gratuito</button>
                 <button class="icon-button header-toggle" id="check-updates" type="button"
                         aria-label="Verificar atualizações" title="Verificar atualizações">
                     <i class="fa-solid fa-rotate" aria-hidden="true"></i>
@@ -645,9 +644,6 @@
                 </section>
             </section>
         </main>
-        <footer class="app-footer">
-            <button type="button" id="terms-open">Software fornecido sem garantias · Apoio sem reembolso · Termos de Uso</button>
-        </footer>
     </div>
 
     <div id="social-auth-modal" class="social-auth-overlay" hidden>
@@ -681,49 +677,6 @@
         </section>
     </div>
     <div class="toast-region" id="toast-container" role="status" aria-live="polite"></div>
-    <dialog id="license-modal" class="license-modal" aria-labelledby="license-title">
-        <div class="license-heading">
-            <div><span class="license-badge">VITALÍCIO</span><h2 id="license-title">Cube Cortex Pro</h2></div>
-            <button type="button" class="btn-icon-close" id="license-close" aria-label="Fechar">×</button>
-        </div>
-        <p>Um pagamento único para desbloquear:</p>
-        <ul><li>Publicações multiplataforma e agendamento</li><li>Editor completo e thumbnails</li><li>Análise de Chat</li></ul>
-        <label class="field-label license-email" for="license-email">E-mail para recibo Pix (opcional)
-            <input id="license-email" type="email" autocomplete="email" placeholder="voce@exemplo.com">
-        </label>
-        <div class="license-terms">
-            <label for="license-terms-accept">
-                <input id="license-terms-accept" type="checkbox" required>
-                <span>Li e aceito os termos: o Cube Cortex é fornecido no estado em que se encontra ('as is'), sem garantias de funcionamento contínuo, compatibilidade futura ou ausência de falhas. O valor pago tem caráter de contribuição/doação de apoio ao desenvolvimento independente com desbloqueio vitalício de recursos, não sendo passível de reembolso.</span>
-            </label>
-        </div>
-        <div id="license-checkout-control" class="license-checkout-control" role="group" aria-label="Gerar Pix" tabindex="0" aria-describedby="license-terms-feedback">
-            <button type="button" class="primary-button" id="license-checkout" disabled>Gerar Pix</button>
-        </div>
-        <p id="license-terms-feedback" class="inline-feedback" role="status" aria-live="polite"></p>
-        <div id="license-pix" class="license-pix" hidden>
-            <p id="license-amount"></p>
-            <img id="license-qr" alt="QR Code Pix">
-            <label for="license-pix-code">Código Pix</label>
-            <textarea id="license-pix-code" readonly rows="3"></textarea>
-            <button type="button" class="secondary-button" id="license-copy">Copiar código Pix</button>
-            <button type="button" class="secondary-button" id="license-verify-payment">Já paguei / Verificar agora</button>
-        </div>
-        <label class="field-label" for="license-key">Já possui uma chave nesta máquina?</label>
-        <div class="license-key-row">
-            <input id="license-key" type="text" placeholder="CCV2-XXXX-XXXX-XXXX" autocomplete="off">
-            <button type="button" class="secondary-button" id="license-verify-key">Verificar chave</button>
-        </div>
-        <p class="license-note">A recuperação por chave funciona somente na máquina original.</p>
-        <p id="license-feedback" class="inline-feedback" role="status" aria-live="polite"></p>
-    </dialog>
-    <dialog id="terms-modal" class="license-modal terms-modal" aria-labelledby="terms-title">
-        <div class="license-heading">
-            <h2 id="terms-title">Termos de Uso — Cube Cortex</h2>
-            <button type="button" class="btn-icon-close" id="terms-close" aria-label="Fechar">×</button>
-        </div>
-        {% include "terms_content.html" %}
-    </dialog>
     <dialog id="update-modal" class="update-modal" aria-labelledby="update-title">
         <span class="update-badge">Nova versão disponível</span>
         <h2 id="update-title">Atualize o Cube Cortex</h2>

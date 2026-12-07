@@ -62,9 +62,6 @@ class UpdateService:
             "remote_commit": "", "branch": "", "commits": [], "can_auto_update": False,
             "reason": "", "fetch_failed": False, "instance_id": self.instance_id,
         }
-        if getattr(sys, "frozen", False):
-            result["reason"] = "Atualizações por Git não estão disponíveis no executável; instale um novo pacote."
-            return result
         try:
             root = Path(self._git("rev-parse", "--show-toplevel")).resolve()
             if root != self.base_dir.resolve():

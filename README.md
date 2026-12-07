@@ -85,45 +85,13 @@ python run.py
 ```
 
 Abra `http://127.0.0.1:5000` no navegador. Edite `.env` somente se precisar
-configurar a integração do Instagram ou o licenciamento; deixe os campos do
-Instagram vazios caso não a utilize.
+configurar a integração do Instagram; deixe os campos vazios caso não a utilize.
 Em outros sistemas, crie o ambiente com `python3 -m venv .venv` e ative-o com
 `source .venv/bin/activate`.
 
 **Segurança:** o servidor inicia em HTTP, com depuração habilitada e escuta em
 `0.0.0.0`, podendo ser acessível por outros dispositivos na rede. Não o exponha
 à internet nem o utilize como servidor de produção.
-
-### Executável Windows
-
-Em Windows, crie e ative um ambiente virtual com as dependências do projeto e
-instale o PyInstaller; depois execute o script na raiz:
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt pyinstaller
-.\build_exe.ps1
-```
-
-Distribua a pasta inteira `dist\CubeCortexV2`, não apenas o arquivo
-`CubeCortexV2.exe`. O diretório deve permitir escrita: o SQLite, os clipes e
-as credenciais são armazenados em `storage\` ao lado do executável. O pacote
-não inclui FFmpeg ou ffprobe; instale ambos no `PATH` do computador de destino.
-Modelos de IA podem exigir download e a aceleração GPU depende do ambiente.
-
-Se existir um `.env` na raiz durante o build, ele será incluído no pacote.
-**Não distribua segredos, tokens ou credenciais:** remova-os antes de gerar
-um pacote para terceiros. Um `.env` colocado ao lado do executável tem
-prioridade sobre o arquivo incluído; variáveis de ambiente já definidas
-continuam tendo prioridade. Para impedir a abertura automática do navegador,
-defina `CUBE_CORTEX_NO_BROWSER=1` no ambiente ou nesse `.env`.
-
-O executável usa HTTP, sem depuração nem recarregador, mas ainda escuta em
-`0.0.0.0`; não o exponha à internet. A atualização por Git não funciona no
-executável: instale um novo pacote preservando a pasta `storage\` e o `.env`
-local. Para evitar sobrescrever dados, o script recusa gerar uma nova versão
-se `dist\CubeCortexV2` já existir; mova ou renomeie o pacote anterior primeiro.
 
 ### Atualização pelo Git
 
@@ -149,36 +117,6 @@ sido atualizado. No ambiente Python do aplicativo, execute
 `python -m pip install -r requirements.txt` e reinicie o servidor manualmente.
 Sem Git, remoto compatível ou conexão, a verificação automática não interrompe
 o uso do estúdio.
-
-### Licença vitalícia Pro
-
-Captura, detecção de cortes, transcrição, visualização e exportação local
-continuam gratuitas. Publicações e agendamento, editor e thumbnails, e análise
-de chat exigem uma licença Pro. O Pix é gerado na interface pelo botão de plano.
-
-Em `.env`, configure `LICENSE_API_URL` (padrão de produção no `.env.example`)
-e cole em `LICENSE_SIGNING_SECRET` o mesmo segredo HMAC configurado no serviço
-de licenciamento. Sem esse segredo, o aplicativo não inicia um pagamento,
-pois não poderia validar a licença recebida. Nunca versione o `.env`.
-O serviço deve estar configurado para assinar com HMAC-SHA256, não Ed25519.
-Informe opcionalmente um e-mail no modal Pix para o pagamento. Se o campo estiver
-vazio, será usado `LICENSE_PAYER_EMAIL` do `.env`, ou `pagador@cubecortex.app`
-quando não configurado. Para usar seu próprio e-mail no pagamento, informe-o no
-modal ou na configuração.
-A API pode reutilizar um Pix pendente, preservando o e-mail original da cobrança.
-
-A licença assinada fica em `storage/license.json`, vinculada ao MachineGuid do
-Windows. Ela funciona offline enquanto sua assinatura e o hardware forem válidos;
-uma revalidação em segundo plano ocorre ao consultar o plano, no máximo a cada
-seis horas. O serviço atual consulta pagamentos por hardware, não por ID de
-pagamento, e a chave existente só pode ser recuperada na máquina original.
-Trocas de máquina ou reinstalações que alterem o MachineGuid exigem suporte
-externo; não há transferência automática.
-
-**Limitação de segurança:** HMAC usa o mesmo segredo para assinar e verificar.
-Quem tiver acesso ao `.env` do cliente pode obter o segredo e forjar licenças,
-inclusive de outros clientes. Para distribuição pública segura, migre o servidor
-e o cliente para assinaturas assimétricas com chave privada somente no servidor.
 
 ### IA Local Opcional (Ollama)
 
@@ -225,14 +163,6 @@ em `storage/credentials/`, diretório ignorado pelo Git:
 Nunca compartilhe `.env`, tokens, cookies, certificados ou bancos locais.
 O `.gitignore` não remove arquivos que já tenham sido rastreados ou apareçam
 no histórico: revise o índice e os commits antes de publicar o repositório.
-
-## Termos e apoio
-
-Os termos de uso e a isenção de responsabilidade estão disponíveis no rodapé
-do aplicativo e na página `/terms`. Para gerar um Pix do Cube Cortex Pro, é
-necessário aceitar o aviso sobre a ausência de garantias e a contribuição de
-apoio ao desenvolvimento, com desbloqueio vitalício e sem reembolso,
-observados os direitos previstos na legislação aplicável.
 
 ## Testes
 
