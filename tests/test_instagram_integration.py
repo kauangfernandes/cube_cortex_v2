@@ -153,6 +153,7 @@ def test_account_storage_search_and_manual_package(instagram_env, tmp_path):
     assert "token" not in json.dumps(accounts)
     with DatabaseManager(tmp_path / "test.db") as db:
         assert "token" not in db.execute("SELECT credentials_json FROM social_accounts WHERE platform='instagram'").fetchone()[0]
+        account_id = db.execute("SELECT account_id FROM publisher_accounts WHERE platform='instagram'").fetchone()[0]
         video = tmp_path / "video.mp4"
         video.write_bytes(b"video")
         db.execute("INSERT INTO clips (id, source_type, file_path, title) VALUES (1, 'vod', ?, 'Reel')", (str(video),))
@@ -167,7 +168,7 @@ def test_account_storage_search_and_manual_package(instagram_env, tmp_path):
     with patch.object(InstagramPublisher, "_request_json", side_effect=[
         {"id": "container"}, {"success": True}, {"status_code": "FINISHED"}, {"id": "media"}
     ]) as graph:
-        published = client.post(f"/api/publications/{item['id']}/publish-now")
+        published = client.post(f"/api/publications/{item['id']}/publish-now", json={"account_id": account_id})
     assert published.json["data"]["publication"]["status"] == "published"
     assert graph.call_args_list[0].kwargs["data"]["thumb_offset"] == "500"
     with patch.object(InstagramProvider, "_extract_info", return_value={"uploader": "Creator"}):

@@ -19,10 +19,18 @@ function brandIcon(platform) {
 
 const SHORTS_TAG = "#Shorts";
 
-const ui = { accounts: {}, clips: [], drafts: {}, activeTab: "youtube", clipId: null };
+const ui = { accounts: {}, connectedAccounts: [], selectedAccounts: {}, clips: [], drafts: {}, activeTab: "youtube", clipId: null };
 let api = { requestJson: null, showToast: null, setView: null };
+const ACCOUNT_STORAGE_KEY = "cube_cortex_active_accounts";
 
 const $ = (selector) => document.querySelector(selector);
+
+export function readAccountSelection(storage) {
+    const stored = JSON.parse(storage.getItem(ACCOUNT_STORAGE_KEY) || "{}");
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) throw new Error("Formato inválido.");
+    return Object.fromEntries(Object.entries(stored)
+        .filter(([platform, value]) => Object.hasOwn(PLATFORMS, platform) && typeof value === "string" && value));
+}
 
 function parseTags(text) {
     const seen = new Set();
@@ -286,6 +294,9 @@ async function loadClips() {
 
 async function loadAccounts() {
     const data = await api.requestJson("/api/publications/accounts");
+    const connected = await api.requestJson("/api/publishers/accounts");
+    ui.connectedAccounts = connected.accounts;
+    renderAccountSelectors();
     ui.accounts = Object.fromEntries(data.accounts.map((account) => [account.platform, account]));
     for (const account of data.accounts) {
         const card = document.querySelector(`[data-connection-platform="${account.platform}"]`);
@@ -298,6 +309,63 @@ async function loadAccounts() {
         card.querySelector("[data-manage-platform]").textContent =
             account.connected || handle ? "Gerenciar" : "Conectar";
     }
+}
+
+function renderAccountSelectors() {
+    document.querySelectorAll("[data-account-select]").forEach((select) => {
+        const platform = select.dataset.accountSelect;
+        const empty = document.createElement("option");
+        empty.value = "";
+        empty.textContent = "Nenhuma conta selecionada neste navegador";
+        const options = ui.connectedAccounts.filter((account) => account.platform === platform).map((account) => {
+            const option = document.createElement("option");
+            option.value = account.account_id;
+            option.textContent = account.display_name || account.handle || `Conta ${account.account_id.slice(0, 8)}`;
+            return option;
+        });
+        select.replaceChildren(empty, ...options);
+        const selected = ui.selectedAccounts[platform];
+        select.value = options.some((option) => option.value === selected) ? selected : "";
+    });
+}
+
+function saveAccountSelection(platform, accountId) {
+    const updated = readAccountSelection(localStorage);
+    if (accountId) updated[platform] = accountId;
+    else delete updated[platform];
+    localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(updated));
+    ui.selectedAccounts = updated;
+    renderAccountSelectors();
+}
+
+async function importAccount(platform) {
+    const input = document.querySelector(`[data-account-file="${platform}"]`);
+    const file = input.files[0];
+    if (!file) throw new Error("Selecione o arquivo JSON do token.");
+    let token;
+    try {
+        token = JSON.parse(await file.text());
+    } catch (error) {
+        throw new Error(`Não foi possível ler o token JSON: ${error.message}`);
+    }
+    const name = document.querySelector(`[data-account-name="${platform}"]`).value.trim();
+    const result = await api.requestJson("/api/publishers/accounts", {
+        method: "POST", body: JSON.stringify({ platform, token, display_name: name || file.name }),
+    });
+    await loadAccounts();
+    saveAccountSelection(platform, result.account_id);
+    input.value = "";
+    api.showToast("Conta importada e selecionada neste navegador.");
+}
+
+async function removeSelectedAccount(platform) {
+    const accountId = ui.selectedAccounts[platform];
+    if (!accountId) throw new Error("Selecione a conta que deseja desconectar.");
+    await api.requestJson(`/api/publishers/accounts/${encodeURIComponent(platform)}/${encodeURIComponent(accountId)}`,
+        { method: "DELETE" });
+    saveAccountSelection(platform, "");
+    await loadAccounts();
+    api.showToast("Conta desconectada.");
 }
 
 const AUTH_GUIDES = {
@@ -570,6 +638,8 @@ function buildPayload(scheduledAt) {
         clip_id: ui.clipId,
         platforms,
         per_platform: perPlatform,
+        account_ids: Object.fromEntries(platforms.filter((platform) => ui.selectedAccounts[platform])
+            .map((platform) => [platform, ui.selectedAccounts[platform]])),
         privacy: $("#pub-privacy").value,
         scheduled_at: scheduledAt || null,
         cover_image: clip?.thumbnail_url || null,
@@ -577,14 +647,22 @@ function buildPayload(scheduledAt) {
     };
 }
 
-async function createPublications(scheduledAt) {
+async function createPublications(scheduledAt, requireAccounts = true) {
     if (!ui.clipId || !selectedPlatforms().length) {
         api.showToast("Selecione um clipe e ao menos uma plataforma.", "error");
         return [];
     }
+    if (requireAccounts && selectedPlatforms().some((platform) => !ui.connectedAccounts.some(
+        (account) => account.platform === platform && account.account_id === ui.selectedAccounts[platform]
+    ))) {
+        api.showToast("Selecione uma conta neste navegador para cada plataforma.", "error");
+        return [];
+    }
+    const payload = buildPayload(scheduledAt);
+    if (!requireAccounts) payload.account_ids = {};
     const data = await api.requestJson("/api/publications", {
         method: "POST",
-        body: JSON.stringify(buildPayload(scheduledAt)),
+        body: JSON.stringify(payload),
     });
     return data.publications;
 }
@@ -605,12 +683,9 @@ async function publishNow() {
     const created = await createPublications(null);
     if (!created.length) return;
     for (const item of created) {
-        if (item.platform === "instagram" && !ui.accounts.instagram?.connected) {
-            downloadInstagramPackage(item.id);
-            api.showToast("Instagram em modo assistido: pacote manual baixado.", "info");
-            continue;
-        }
-        const { publication } = await api.requestJson(`/api/publications/${item.id}/publish-now`, { method: "POST" });
+        const { publication } = await api.requestJson(`/api/publications/${item.id}/publish-now`, {
+            method: "POST", body: JSON.stringify({ account_id: ui.selectedAccounts[item.platform] }),
+        });
         const label = PLATFORMS[publication.platform].label;
         if (publication.status === "published") api.showToast(`${label}: publicado.`);
         else api.showToast(`${label}: ${publication.error_message}`, "info");
@@ -637,6 +712,7 @@ async function schedule() {
     }
     setScheduleFeedback("");
     const created = await createPublications(value);
+    if (!created.length) return;
     api.showToast(`${created.length} publicação(ões) agendada(s).`);
 }
 
@@ -647,7 +723,7 @@ async function copyAndOpenFolder() {
     const text = [draft.title.trim(), ui.activeTab === "tiktok" ? "" : draft.caption.trim(), tags.join(" ")]
         .filter(Boolean).join("\n\n");
     await navigator.clipboard.writeText(text);
-    const created = await createPublications(null);
+    const created = await createPublications(null, false);
     if (!created.length) return;
     const instagram = created.find((item) => item.platform === "instagram");
     if (instagram) downloadInstagramPackage(instagram.id);
@@ -708,7 +784,11 @@ function queueCard(item) {
         retry.className = "secondary-button";
         retry.textContent = item.status === "failed" ? "Reenviar" : "Publicar agora";
         retry.addEventListener("click", () => void guarded(retry, async () => {
-            const { publication } = await api.requestJson(`/api/publications/${item.id}/publish-now`, { method: "POST" });
+            const accountId = ui.selectedAccounts[item.platform];
+            if (!accountId) throw new Error("Selecione uma conta neste navegador.");
+            const { publication } = await api.requestJson(`/api/publications/${item.id}/publish-now`, {
+                method: "POST", body: JSON.stringify({ account_id: accountId }),
+            });
             api.showToast(publication.status === "published" ? "Publicado." : publication.error_message, publication.status === "published" ? "success" : "info");
         }));
         actions.append(retry);
@@ -763,6 +843,34 @@ export async function sendClipToPublications(clip) {
 
 export function initializePublications(helpers) {
     api = helpers;
+    try {
+        ui.selectedAccounts = readAccountSelection(localStorage);
+    } catch (error) {
+        api.showToast(`Não foi possível carregar as contas deste navegador: ${error.message}`, "error");
+    }
+    window.addEventListener("storage", (event) => {
+        if (event.key !== ACCOUNT_STORAGE_KEY && event.key !== null) return;
+        try {
+            ui.selectedAccounts = readAccountSelection(localStorage);
+            renderAccountSelectors();
+        } catch (error) {
+            ui.selectedAccounts = {};
+            renderAccountSelectors();
+            api.showToast(`Não foi possível carregar as contas deste navegador: ${error.message}`, "error");
+        }
+    });
+    document.querySelectorAll("[data-account-select]").forEach((select) => select.addEventListener("change", () => {
+        try {
+            saveAccountSelection(select.dataset.accountSelect, select.value);
+        } catch (error) {
+            renderAccountSelectors();
+            api.showToast(`Não foi possível salvar a seleção: ${error.message}`, "error");
+        }
+    }));
+    document.querySelectorAll("[data-account-import]").forEach((button) => button.addEventListener("click",
+        () => void guarded(button, () => importAccount(button.dataset.accountImport))));
+    document.querySelectorAll("[data-account-remove]").forEach((button) => button.addEventListener("click",
+        () => void guarded(button, () => removeSelectedAccount(button.dataset.accountRemove))));
     $("#pub-clip-trigger").addEventListener("click", () => togglePicker($("#pub-clip-panel").hidden));
     $("#pub-clip-list").addEventListener("scroll", loadMoreClips);
     for (const id of ["#pub-clip-search", "#pub-clip-source", "#pub-clip-sort"]) {

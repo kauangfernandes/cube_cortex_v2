@@ -221,8 +221,10 @@ class InstagramPublisher(BasePublisher):
     @classmethod
     def _resolve_credentials(cls, credentials: dict) -> tuple[str, str]:
         """Prefere credenciais salvas na conta; usa o .env como fallback."""
-        env_token, env_user = cls._environment_credentials()
         saved = credentials if isinstance(credentials, dict) else {}
+        if saved.get("access_token") and saved.get("ig_user_id"):
+            return str(saved["access_token"]).strip(), str(saved["ig_user_id"]).strip()
+        env_token, env_user = cls._environment_credentials()
         file_credentials = {}
         if cls.token_path.is_file():
             try:

@@ -126,6 +126,7 @@ def init_db() -> None:
                 clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
                 platform TEXT NOT NULL
                     CHECK (platform IN ('youtube', 'tiktok', 'instagram')),
+                account_id TEXT,
                 title TEXT,
                 caption TEXT,
                 hashtags TEXT,
@@ -138,6 +139,15 @@ def init_db() -> None:
                 error_message TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
                 published_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS publisher_accounts (
+                account_id TEXT PRIMARY KEY,
+                platform TEXT NOT NULL CHECK (platform IN ('youtube', 'tiktok', 'instagram')),
+                display_name TEXT,
+                handle TEXT,
+                token_file TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
 
             INSERT OR IGNORE INTO app_settings (key, value) VALUES
@@ -154,6 +164,11 @@ def init_db() -> None:
         _migrate_clip_metadata(connection)
         if "thumb_offset" not in {row["name"] for row in connection.execute("PRAGMA table_info(publications)")}:
             connection.execute("ALTER TABLE publications ADD COLUMN thumb_offset INTEGER")
+        if "account_id" not in {row["name"] for row in connection.execute("PRAGMA table_info(publications)")}:
+            connection.execute("ALTER TABLE publications ADD COLUMN account_id TEXT")
+        from app.services.publisher_accounts import migrate_legacy
+
+        migrate_legacy(connection)
 
 
 def _migrate_clip_metadata(connection: sqlite3.Connection) -> None:

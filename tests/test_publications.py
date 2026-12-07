@@ -23,6 +23,7 @@ from app.publishers import (
 )
 from app.routes import main_bp
 from app.routes import publications as publications_routes
+from app.services.publisher_accounts import create_account
 
 
 class _TemporaryDatabaseManager:
@@ -172,6 +173,10 @@ class PublicationRoutesTests(unittest.TestCase):
         body = {"clip_id": 1, "platforms": ["youtube", "tiktok", "instagram"], **overrides}
         return self.client.post("/api/publications", json=body)
 
+    def _account(self, platform, token):
+        with _TemporaryDatabaseManager(self.database_path) as connection:
+            return create_account(connection, platform, token, None, None)
+
     def test_creates_one_publication_per_platform_with_platform_rules(self) -> None:
         response = self._create(title="t" * 200, hashtags=[f"h{i}" for i in range(8)])
         self.assertEqual(response.status_code, 201)
@@ -183,7 +188,9 @@ class PublicationRoutesTests(unittest.TestCase):
         self.assertTrue(all(p["status"] == "draft" for p in items.values()))
 
     def test_schedule_sets_scheduled_status_and_validates_input(self) -> None:
-        scheduled = self._create(platforms=["youtube"], scheduled_at="2030-01-01T10:00")
+        account = self._account("youtube", {"refresh_token": "refresh"})
+        scheduled = self._create(platforms=["youtube"], scheduled_at="2030-01-01T10:00",
+                                 account_ids={"youtube": account})
         self.assertEqual(scheduled.json["data"]["publications"][0]["status"], "scheduled")
         self.assertEqual(self._create(platforms=["twitter"]).status_code, 400)
         self.assertEqual(self._create(privacy="secret").status_code, 400)
@@ -201,6 +208,10 @@ class PublicationRoutesTests(unittest.TestCase):
         )
 
     def test_publish_now_success_and_assisted_failure(self) -> None:
+        accounts = {
+            "youtube": self._account("youtube", {"refresh_token": "refresh"}),
+            "tiktok": self._account("tiktok", {"access_token": "expired"}),
+        }
         created = self._create(platforms=["youtube", "tiktok"]).json["data"]["publications"]
         by_platform = {p["platform"]: p["id"] for p in created}
 
@@ -214,8 +225,8 @@ class PublicationRoutesTests(unittest.TestCase):
             "get_publisher",
             side_effect=lambda p: FakePublisher() if p == "youtube" else real_get(p),
         ):
-            done = self.client.post(f"/api/publications/{by_platform['youtube']}/publish-now")
-            failed = self.client.post(f"/api/publications/{by_platform['tiktok']}/publish-now")
+            done = self.client.post(f"/api/publications/{by_platform['youtube']}/publish-now", json={"account_id": accounts["youtube"]})
+            failed = self.client.post(f"/api/publications/{by_platform['tiktok']}/publish-now", json={"account_id": accounts["tiktok"]})
         self.assertEqual(done.json["data"]["publication"]["status"], "published")
         self.assertEqual(
             done.json["data"]["publication"]["external_url"], "https://youtube.com/shorts/abc"
@@ -223,7 +234,7 @@ class PublicationRoutesTests(unittest.TestCase):
         failure = failed.json["data"]["publication"]
         self.assertEqual(failure["status"], "failed")
         self.assertIn("assistido", failure["error_message"].lower())
-        self.assertEqual(self.client.post("/api/publications/999/publish-now").status_code, 404)
+        self.assertEqual(self.client.post("/api/publications/999/publish-now", json={"account_id": accounts["youtube"]}).status_code, 404)
 
     def test_open_folder_uses_startfile_on_video_directory(self) -> None:
         publication_id = self._create(platforms=["tiktok"]).json["data"]["publications"][0]["id"]
@@ -290,11 +301,7 @@ class PublicationRoutesTests(unittest.TestCase):
         by_platform = {a["platform"]: a for a in accounts.json["data"]["accounts"]}
         self.assertEqual(by_platform["tiktok"]["mode"], "connected")
         self.assertEqual(by_platform["youtube"]["mode"], "assisted")
-        self.assertEqual(
-            self.client.post("/api/publications/accounts/tiktok", json={"action": "disconnect"})
-            .json["data"]["status"],
-            "disconnected",
-        )
+        self.assertEqual(self.client.post("/api/publications/accounts/tiktok", json={"action": "disconnect"}).status_code, 409)
         self.assertEqual(
             self.client.post("/api/publications/accounts/twitch", json={}).status_code, 404
         )
@@ -487,13 +494,14 @@ class PublicationRoutesTests(unittest.TestCase):
             self.assertIn("p1", result.message)
 
     def test_tiktok_http_error_is_persisted_in_queue(self) -> None:
+        account = self._account("tiktok", {"access_token": "token"})
         publication_id = self._create(platforms=["tiktok"]).json["data"]["publications"][0]["id"]
         response = requests.Response()
         response.status_code = 403
         response._content = b'{"error":{"code":"denied","message":"no permission","log_id":"log123"}}'
         with patch.object(TikTokPublisher, "access_token", return_value="tok"), \
              patch("app.publishers.tiktok_publisher.requests.post", side_effect=requests.HTTPError(response=response)):
-            result = self.client.post(f"/api/publications/{publication_id}/publish-now")
+            result = self.client.post(f"/api/publications/{publication_id}/publish-now", json={"account_id": account})
         publication = result.json["data"]["publication"]
         self.assertEqual(publication["status"], "failed")
         self.assertIn("no permission", publication["error_message"])

@@ -12,13 +12,14 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from flask import Blueprint, Response, jsonify, request, send_file
+from flask import Blueprint, Response, current_app, jsonify, request, send_file
 
 from app.database import DatabaseManager
 from app.publishers import PublisherRegistry
 from app.publishers.tiktok_publisher import TikTokAuthError
 from app.publishers.youtube_publisher import YouTubeAuthError, validate_client_secret
 from app.providers.instagram_provider import InstagramProvider
+from app.services import publisher_accounts
 
 publications_bp = Blueprint("publications", __name__)
 PLATFORMS = ("youtube", "tiktok", "instagram")
@@ -56,6 +57,7 @@ def _serialize_publication(row: sqlite3.Row) -> dict:
         "clip_id": int(row["clip_id"]),
         "clip_title": row["clip_title"] if "clip_title" in row.keys() else None,
         "platform": row["platform"],
+        "account_id": row["account_id"],
         "title": row["title"] or "",
         "caption": row["caption"] or "",
         "hashtags": tags,
@@ -137,6 +139,18 @@ def save_account(platform: str) -> tuple[Response, int]:
 
     publisher = PublisherRegistry.get_publisher(platform)
     if action == "disconnect":
+        with DatabaseManager() as connection:
+            pending = connection.execute(
+                "SELECT 1 FROM publications WHERE platform = ? AND status IN ('scheduled', 'publishing') LIMIT 1",
+                (platform,),
+            ).fetchone()
+            if pending:
+                return _error("A plataforma possui publicações pendentes; desconecte contas individualmente.", 409, "account_in_use")
+            has_accounts = connection.execute(
+                "SELECT 1 FROM publisher_accounts WHERE platform = ? LIMIT 1", (platform,)
+            ).fetchone()
+            if has_accounts:
+                return _error("Desconecte a conta selecionada no gerenciamento de contas.", 409, "account_in_use")
         if platform == "youtube":
             publisher.token_path.unlink(missing_ok=True)
         elif platform == "tiktok":
@@ -232,6 +246,16 @@ def save_account(platform: str) -> tuple[Response, int]:
                 _now(),
             ),
         )
+        if status == "connected" and publisher.token_path.is_file():
+            try:
+                publisher_accounts.register_existing_token(
+                    connection, platform, publisher.token_path,
+                    str(payload.get("account_name") or "")[:120] or None,
+                    str(payload.get("handle") or "")[:120] or None,
+                )
+            except (OSError, ValueError, sqlite3.Error):
+                current_app.logger.exception("Falha ao registrar conta conectada de %s", platform)
+                raise
     return _ok({"platform": platform, "status": status, "message": message, **_authorization_hint(platform, publisher)})
 
 
@@ -282,6 +306,7 @@ def _run_youtube_authorization(publisher: object) -> None:
                        updated_at = excluded.updated_at""",
                 (name[:120], (handle or "")[:120] or None, _now()),
             )
+            publisher_accounts.register_existing_token(connection, "youtube", publisher.token_path, name[:120], (handle or "")[:120] or None)
         _set_auth_state(status="done", message=f"Canal conectado: {name}", account_name=name, handle=handle)
     except YouTubeAuthError as exc:
         _set_auth_state(status="error", message=str(exc))
@@ -326,6 +351,7 @@ def tiktok_callback() -> Response:
                        credentials_json = excluded.credentials_json, updated_at = excluded.updated_at""",
                 (json.dumps({"client_key": key}), _now()),
             )
+            publisher_accounts.register_existing_token(connection, "tiktok", publisher.token_path, None, None)
     except TikTokAuthError as exc:
         return _callback_page(str(exc), 502)
     return _callback_page("Conta do TikTok conectada com sucesso.", 200)
@@ -410,11 +436,23 @@ def create_publications() -> tuple[Response, int]:
     except ValueError as exc:
         return _error(str(exc), 400, "invalid_schedule")
     overrides = payload.get("per_platform") if isinstance(payload.get("per_platform"), dict) else {}
+    accounts = payload.get("account_ids", {})
+    if not isinstance(accounts, dict) or any(
+        platform not in PLATFORMS or not isinstance(account_id, str) or not account_id
+        for platform, account_id in accounts.items()
+    ):
+        return _error("Seleção de contas inválida.", 400, "invalid_accounts")
+    if scheduled_at and any(platform not in accounts for platform in platforms):
+        return _error("Selecione uma conta para cada plataforma antes de agendar.", 400, "account_required")
     thumb_offset = payload.get("thumb_offset")
     if thumb_offset is not None and (isinstance(thumb_offset, bool) or not isinstance(thumb_offset, int) or thumb_offset < 0):
         return _error("thumb_offset deve ser um inteiro não negativo em milissegundos.", 400, "invalid_thumb_offset")
 
     with DatabaseManager() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for platform in platforms:
+            if platform in accounts and publisher_accounts.lookup(connection, platform, accounts[platform]) is None:
+                return _error("Conta selecionada não encontrada.", 400, "invalid_account")
         clip = connection.execute("SELECT * FROM clips WHERE id = ?", (clip_id,)).fetchone()
         if clip is None:
             return _error("Clipe não encontrado.", 404, "clip_not_found")
@@ -440,11 +478,12 @@ def create_publications() -> tuple[Response, int]:
             }.get(platform, "")
             cursor = connection.execute(
                 """INSERT INTO publications
-                       (clip_id, platform, title, caption, hashtags, privacy, scheduled_at, status, thumb_offset)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (clip_id, platform, account_id, title, caption, hashtags, privacy, scheduled_at, status, thumb_offset)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     clip_id,
                     platform,
+                    accounts.get(platform),
                     metadata["title"],
                     stored_caption,
                     json.dumps(metadata["hashtags"]),
@@ -462,6 +501,7 @@ def create_publications() -> tuple[Response, int]:
 def _run_publication(publication_id: int) -> dict | None:
     """Publica uma linha do banco e grava o resultado. Retorna None se não existir."""
     with DatabaseManager() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT * FROM publications WHERE id = ?", (publication_id,)
         ).fetchone()
@@ -475,14 +515,18 @@ def _run_publication(publication_id: int) -> dict | None:
         if not claimed:
             raise RuntimeError("busy")
         clip = connection.execute("SELECT * FROM clips WHERE id = ?", (row["clip_id"],)).fetchone()
-        credentials = _account_credentials(connection, row["platform"])
+        account = (publisher_accounts.lookup(connection, row["platform"], row["account_id"])
+                   if row["account_id"] else None)
 
-    publisher = PublisherRegistry.get_publisher(row["platform"])
     video_path = _clip_video_path(clip) if clip is not None else None
     try:
-        if video_path is None:
+        if account is None:
+            success, url, message = False, None, "Selecione uma conta válida para publicar."
+        elif video_path is None:
             success, url, message = False, None, "O vídeo do clipe não está mais disponível."
         else:
+            with DatabaseManager() as connection:
+                publisher, credentials = publisher_accounts.account_publisher(connection, account)
             tags = json.loads(row["hashtags"]) if row["hashtags"] else []
             metadata = {
                 "title": row["title"],
@@ -518,6 +562,23 @@ def _run_publication(publication_id: int) -> dict | None:
 
 @publications_bp.post("/api/publications/<int:publication_id>/publish-now")
 def publish_now(publication_id: int) -> tuple[Response, int]:
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("account_id"), str):
+        return _error("Selecione uma conta neste navegador.", 400, "account_required")
+    with DatabaseManager() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT account_id, platform, status FROM publications WHERE id = ?", (publication_id,)
+        ).fetchone()
+        if row is None:
+            return _error("Publicação não encontrada.", 404, "publication_not_found")
+        if row["account_id"] is None and row["status"] in ("draft", "failed"):
+            if publisher_accounts.lookup(connection, row["platform"], payload["account_id"]) is None:
+                return _error("Conta selecionada não encontrada.", 404, "account_not_found")
+            connection.execute("UPDATE publications SET account_id = ? WHERE id = ?",
+                               (payload["account_id"], publication_id))
+        elif row["account_id"] != payload["account_id"]:
+            return _error("A publicação pertence a outra conta.", 409, "account_mismatch")
     try:
         publication = _run_publication(publication_id)
     except RuntimeError:

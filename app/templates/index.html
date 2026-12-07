@@ -534,7 +534,39 @@
                         <button class="secondary-button is-quiet" type="button" disabled>Indisponível</button>
                     </article>
                 </div>
-                <p class="connection-note">As credenciais ficam salvas apenas no banco local. Sem token, a conta opera em Modo Assistido (copiar texto e abrir a pasta do vídeo).</p>
+                <p class="connection-note">Selecione separadamente em cada navegador. Os tokens ficam no armazenamento local. O modo assistido não exige conta.</p>
+                <section class="surface-card p-4" aria-label="Contas deste navegador">
+                    <h2>Contas deste navegador</h2>
+                    <div class="connection-grid">
+                        <div data-account-platform="youtube">
+                            <label class="field-label">YouTube
+                                <select data-account-select="youtube"><option value="">Nenhuma conta selecionada neste navegador</option></select>
+                            </label>
+                            <input data-account-name="youtube" placeholder="Nome da conta" maxlength="120">
+                            <input data-account-file="youtube" type="file" accept=".json,application/json">
+                            <button type="button" class="secondary-button" data-account-import="youtube">Importar token</button>
+                            <button type="button" class="secondary-button" data-account-remove="youtube">Desconectar selecionada</button>
+                        </div>
+                        <div data-account-platform="tiktok">
+                            <label class="field-label">TikTok
+                                <select data-account-select="tiktok"><option value="">Nenhuma conta selecionada neste navegador</option></select>
+                            </label>
+                            <input data-account-name="tiktok" placeholder="Nome da conta" maxlength="120">
+                            <input data-account-file="tiktok" type="file" accept=".json,application/json">
+                            <button type="button" class="secondary-button" data-account-import="tiktok">Importar token</button>
+                            <button type="button" class="secondary-button" data-account-remove="tiktok">Desconectar selecionada</button>
+                        </div>
+                        <div data-account-platform="instagram">
+                            <label class="field-label">Instagram
+                                <select data-account-select="instagram"><option value="">Nenhuma conta selecionada neste navegador</option></select>
+                            </label>
+                            <input data-account-name="instagram" placeholder="Nome da conta" maxlength="120">
+                            <input data-account-file="instagram" type="file" accept=".json,application/json">
+                            <button type="button" class="secondary-button" data-account-import="instagram">Importar token</button>
+                            <button type="button" class="secondary-button" data-account-remove="instagram">Desconectar selecionada</button>
+                        </div>
+                    </div>
+                </section>
 
                 <section class="pub-section surface-card p-4" id="pub-composer" aria-labelledby="pub-composer-title">
                     <h2 id="pub-composer-title">Compositor multi-plataforma</h2>
@@ -604,6 +636,15 @@
                             </div>
                         </div>
                         <div class="pub-footer">
+                            <label class="field-label">Conta YouTube neste navegador
+                                <select data-account-select="youtube"><option value="">Nenhuma conta selecionada neste navegador</option></select>
+                            </label>
+                            <label class="field-label">Conta TikTok neste navegador
+                                <select data-account-select="tiktok"><option value="">Nenhuma conta selecionada neste navegador</option></select>
+                            </label>
+                            <label class="field-label">Conta Instagram neste navegador
+                                <select data-account-select="instagram"><option value="">Nenhuma conta selecionada neste navegador</option></select>
+                            </label>
                             <label class="field-label">Privacidade
                                 <select id="pub-privacy">
                                     <option value="public">Público</option>

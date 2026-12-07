@@ -351,6 +351,13 @@ class PublishRouteTests(unittest.TestCase):
                     credentials_json TEXT,
                     updated_at TEXT
                 );
+                CREATE TABLE publisher_accounts (
+                    account_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    display_name TEXT,
+                    handle TEXT,
+                    token_file TEXT NOT NULL
+                );
                 CREATE TABLE channels (
                     id INTEGER PRIMARY KEY,
                     platform TEXT,
@@ -415,6 +422,12 @@ class PublishRouteTests(unittest.TestCase):
             },
         )
 
+    def _account(self, platform):
+        from app.services.publisher_accounts import create_account
+        token = {"access_token": "test-token", "ig_user_id": "user-1"} if platform == "instagram" else {"refresh_token": "refresh"}
+        with _TemporaryDatabaseManager(self.database_path) as connection:
+            return create_account(connection, platform, token, None, None)
+
     def test_connections_do_not_return_credentials_and_disconnect_clears_them(self) -> None:
         self.assertEqual(self._connect_youtube().status_code, 200)
         response = self.client.get("/api/connections")
@@ -439,10 +452,12 @@ class PublishRouteTests(unittest.TestCase):
 
     def test_sandbox_does_not_mark_clip_as_published(self) -> None:
         self._connect_youtube()
+        account_id = self._account("youtube")
         response = self.client.post(
             "/api/clips/1/publish",
             json={
                 "platform": "youtube",
+                "account_id": account_id,
                 "title": "Corte de teste",
                 "description": "",
                 "hashtags": [],
@@ -458,6 +473,7 @@ class PublishRouteTests(unittest.TestCase):
 
     def test_successful_result_updates_status_and_stays_in_edited_library(self) -> None:
         self._connect_youtube()
+        account_id = self._account("youtube")
 
         class SuccessfulPublisher:
             def validate_credentials(self, _credentials):
@@ -479,6 +495,7 @@ class PublishRouteTests(unittest.TestCase):
                 "/api/clips/1/publish",
                 json={
                     "platform": "youtube",
+                    "account_id": account_id,
                     "title": "Corte de teste",
                     "description": "",
                     "hashtags": [],
@@ -515,6 +532,7 @@ class PublishRouteTests(unittest.TestCase):
         self.assertEqual(json.loads(stored), {})
 
     def test_instagram_compatibility_endpoints_publish_reels(self) -> None:
+        account_id = self._account("instagram")
         with patch.dict(
             os.environ,
             {"IG_ACCESS_TOKEN": "test-token", "IG_USER_ID": "user-1"},
@@ -537,7 +555,7 @@ class PublishRouteTests(unittest.TestCase):
         ):
             response = self.client.post(
                 "/api/publicar/1",
-                json={"title": "Reel", "description": "", "hashtags": []},
+                json={"title": "Reel", "description": "", "hashtags": [], "account_id": account_id},
             )
         self.assertTrue(response.json["data"]["success"])
         self.assertEqual(response.json["data"]["platform"], "instagram")

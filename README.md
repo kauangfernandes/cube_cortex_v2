@@ -155,6 +155,12 @@ alterar `.env` não muda esses valores.
 Use a aba **Publicações** para configurar as contas. Os arquivos locais ficam
 em `storage/credentials/`, diretório ignorado pelo Git:
 
+Cada navegador deve selecionar explicitamente suas contas antes de publicar ou
+agendar. É possível importar tokens JSON adicionais no gerenciamento de contas;
+agendamentos mantêm a conta escolhida e impedem sua desconexão enquanto pendentes.
+O modo assistido continua disponível sem seleção. Tokens legados são copiados
+para contas locais na inicialização, sem remover os arquivos originais.
+
 - YouTube: `client_secret.json`, obtido na configuração OAuth do Google.
   O fluxo de autorização salva `youtube_token.json` localmente.
 - TikTok: `tiktok_credentials.json` para as credenciais do aplicativo;

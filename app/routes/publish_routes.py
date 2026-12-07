@@ -9,6 +9,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from app.database import DatabaseManager
 from app.publishers import PublisherRegistry
+from app.services import publisher_accounts
 from config import CLIPS_EDITED_DIR
 
 publish_bp = Blueprint("publish", __name__)
@@ -228,31 +229,22 @@ def publish_clip_payload(
         return _error("hashtags deve ser uma lista de textos.", 400, "invalid_request")
 
     normalized_platform = _canonical_platform(platform)
+    account_id = payload.get("account_id")
+    if not isinstance(account_id, str) or not account_id:
+        return _error("Selecione uma conta neste navegador.", 400, "account_required")
     try:
         with DatabaseManager() as connection:
             clip = connection.execute(
                 "SELECT COALESCE(edited_video_path, file_path) AS file_path, status FROM clips WHERE id = ?", (clip_id,)
             ).fetchone()
-            connection_row = connection.execute(
-                """
-                SELECT is_connected, credentials_json
-                FROM platform_connections WHERE platform = ?
-                """,
-                (normalized_platform,),
-            ).fetchone()
+            account = publisher_accounts.lookup(connection, normalized_platform, account_id)
+            if account is None:
+                return _error("Conta selecionada não encontrada.", 404, "account_not_found")
+            publisher, credentials = publisher_accounts.account_publisher(connection, account)
         if clip is None:
             return _error("Clipe não encontrado.", 404, "clip_not_found")
         if clip["status"] != "edited":
             return _error("Somente clipes editados podem ser publicados.", 409, "clip_not_edited")
-        if normalized_platform == "instagram":
-            if connection_row is not None and not connection_row["is_connected"]:
-                return _error(
-                    "Conecte a plataforma antes de publicar.",
-                    409,
-                    "platform_not_connected",
-                )
-        elif connection_row is None or not connection_row["is_connected"]:
-            return _error("Conecte a plataforma antes de publicar.", 409, "platform_not_connected")
         if not clip["file_path"]:
             return _error("O clipe não possui um arquivo de vídeo.", 422, "media_unavailable")
 
@@ -261,25 +253,6 @@ def publish_clip_payload(
             return _error("O caminho do vídeo não está na pasta de clipes editados.", 403, "invalid_media_path")
         if not video_path.is_file():
             return _error("O arquivo local do vídeo não existe.", 422, "media_unavailable")
-        if normalized_platform == "instagram":
-            credentials = {}
-        else:
-            try:
-                credentials = json.loads(connection_row["credentials_json"] or "{}")
-            except (json.JSONDecodeError, TypeError):
-                return _error(
-                    "As credenciais locais estão inválidas; configure novamente.",
-                    409,
-                    "invalid_credentials",
-                )
-            if not isinstance(credentials, dict):
-                return _error(
-                    "As credenciais locais estão inválidas; configure novamente.",
-                    409,
-                    "invalid_credentials",
-                )
-
-        publisher = PublisherRegistry.get_publisher(normalized_platform)
         valid, validation_message = publisher.validate_credentials(credentials)
         if not valid:
             return _error(validation_message, 409, "invalid_credentials")
@@ -300,3 +273,5 @@ def publish_clip_payload(
         return _error("Não foi possível concluir a publicação local.", 500, "database_error")
     except OSError:
         return _error("Não foi possível acessar o arquivo local do vídeo.", 500, "file_error")
+    except (ValueError, json.JSONDecodeError):
+        return _error("As credenciais da conta selecionada são inválidas.", 409, "invalid_credentials")
